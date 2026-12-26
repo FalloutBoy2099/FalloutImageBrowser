@@ -25,17 +25,18 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
             bail!("WebP animé sans image");
         }
         pic = Picture::new(Format::Webp);
-        let mut total = 0u32;
-        for f in &frames {
+        let mut total = 0u64;
+        for f in frames {
             let (n, d) = f.delay().numer_denom_ms();
             let ms = if d == 0 { 100 } else { n / d }.max(10);
-            total += ms;
-            let b = f.buffer();
-            check_dims(b.width() as u64, b.height() as u64)?;
-            pic.frames.push(Frame { width: b.width(), height: b.height(), pixels: Pixels::Rgba(b.as_raw().clone()), pos: (0, 0), delay_ms: Some(ms) });
+            total = total.saturating_add(ms as u64);
+            let b = f.into_buffer();
+            let (bw, bh) = (b.width(), b.height());
+            check_dims(bw as u64, bh as u64)?;
+            pic.frames.push(Frame { width: bw, height: bh, pixels: Pixels::Rgba(b.into_raw()), pos: (0, 0), delay_ms: Some(ms) });
         }
         pic.frames_per_dir = pic.frames.len();
-        pic.fps = (pic.frames.len() as u32 * 1000 / total.max(1)).max(1);
+        pic.fps = ((pic.frames.len() as u64 * 1000) / total.max(1)).clamp(1, u32::MAX as u64) as u32;
     } else {
         let mut img = DynamicImage::from_decoder(dec).map_err(|e| anyhow!("WebP : {e}"))?;
         img.apply_orientation(orientation);
@@ -55,7 +56,8 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
             b"VP8X" => flags = data.get(i + 8).copied().unwrap_or(0),
             _ => {}
         }
-        i += 8 + len + (len & 1);
+        let Some(next) = i.checked_add(8).and_then(|x| x.checked_add(len)).and_then(|x| x.checked_add(len & 1)) else { break };
+        i = next;
     }
     let nframes = pic.frames.len();
     let alpha = flags & 0x10 != 0 || pic.frames.iter().any(|f| matches!(&f.pixels, Pixels::Rgba(v) if v.chunks_exact(4).any(|p| p[3] < 255)));

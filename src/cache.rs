@@ -33,6 +33,8 @@ pub struct Shown {
     pub cycle_ok: bool,
     /// Cran de l'animation de palette dessiné par les textures actuelles.
     pub cycle_phase: u64,
+    /// Histogramme mis en cache pour (direction, image).
+    pub hist: Option<((usize, usize), crate::ui::histogram::Histogram)>,
 }
 
 #[derive(Default)]
@@ -85,4 +87,3 @@ impl Cache {
         self.bytes = 0;
     }
 }
-

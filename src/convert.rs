@@ -125,7 +125,10 @@ pub fn prepare(pic: &Picture, opt: &ConvertOptions, sel: &Selection) -> Result<P
             _ => 1,
         };
         if keep_dirs == 1 && pic.directions > 1 {
-            (pic.dir_frames(sdir).iter().collect(), 1, pic.frames_per_dir, vec![(0, 0)])
+            let n = pic.dir_len(sdir);
+            let fr: Vec<&Frame> = pic.dir_frames(sdir).iter().take(n).collect();
+            let count = fr.len();
+            (fr, 1, count, vec![(0, 0)])
         } else {
             let n = keep_dirs * pic.frames_per_dir;
             (pic.frames.iter().take(n).collect(), keep_dirs, pic.frames_per_dir, (0..keep_dirs).map(|d| pic.dir_shift.get(d).copied().unwrap_or((0, 0))).collect())
@@ -137,14 +140,15 @@ pub fn prepare(pic: &Picture, opt: &ConvertOptions, sel: &Selection) -> Result<P
     if src.is_empty() {
         bail!("aucune image");
     }
-    let default_delay = 1000 / pic.fps.max(1);
+    let fps = if pic.fps == 0 { 10 } else { pic.fps };
+    let default_delay = (1000 / fps).max(1);
     let mut out = Prepared {
         format: opt.format,
         depth: opt.depth.depth(),
         frames: Vec::with_capacity(src.len()),
         directions: dirs,
         frames_per_dir: fpd,
-        fps: if pic.fps == 0 { 10 } else { pic.fps },
+        fps,
         action_frame: pic.action_frame,
         dir_shift,
         palette: None,
@@ -268,15 +272,9 @@ pub fn prepare(pic: &Picture, opt: &ConvertOptions, sel: &Selection) -> Result<P
                     out.frames.push(meta(f, OutData::Indexed(idx.clone())));
                 }
             } else {
-                let reserved = if fixed {
-                    Some(0)
-                } else if keep_transp {
-                    transparent
-                } else {
-                    None
-                };
+                let reserved = if keep_transp { if fixed { Some(0) } else { transparent } } else { None };
                 let mapper = if fixed { Mapper::shared(&work, reserved, grid)? } else { Arc::new(Mapper::new(&work, reserved, grid)?) };
-                let remap = if src_indexed {
+                let remap = if src_indexed && !opt.dither {
                     let src_pal = pic.palette.as_ref().unwrap();
                     let sp = if keep_transp { src_pal.clone() } else { palette::flatten_palette(src_pal, opt.bg) };
                     let mut t = palette::remap_table(&sp, &work, &mapper);
@@ -325,12 +323,16 @@ pub fn convert_to_bytes(pic: &Picture, opt: &ConvertOptions, sel: &Selection) ->
 
 /// Extrait une image unique d'une `Picture` (pour l'export en séquence d'images).
 pub fn single_frame(pic: &Picture, dir: usize, frame: usize) -> Picture {
-    let i = pic.frame_index(dir, frame);
-    let mut p = pic.clone();
-    p.frames = vec![pic.frames[i].clone()];
-    p.directions = 1;
-    p.frames_per_dir = 1;
-    p.dir_shift = vec![(0, 0)];
-    p.sections.clear();
+    let mut p = Picture::new(pic.format);
+    if let Some(f) = pic.frame(dir, frame) {
+        p.frames.push(f.clone());
+    }
+    p.palette = pic.palette.clone();
+    p.fps = pic.fps;
+    p.action_frame = pic.action_frame;
+    p.bpp = pic.bpp;
+    p.unique_colors = pic.unique_colors;
+    p.has_transparency = pic.has_transparency;
+    p.colors = pic.colors.clone();
     p
 }

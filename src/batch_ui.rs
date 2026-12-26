@@ -74,8 +74,12 @@ impl BatchUi {
 
     /// Ajoute des éléments sans doublon.
     fn add(&mut self, new: Vec<BatchItem>) {
-        let have: std::collections::HashSet<PathBuf> = self.items.iter().map(|i| i.path.clone()).collect();
-        self.items.extend(new.into_iter().filter(|i| !have.contains(&i.path)));
+        let mut have: std::collections::HashSet<PathBuf> = self.items.iter().map(|i| i.path.clone()).collect();
+        for item in new {
+            if have.insert(item.path.clone()) {
+                self.items.push(item);
+            }
+        }
     }
 
     fn out_dir(&self) -> Option<PathBuf> {
@@ -132,18 +136,7 @@ impl App {
         }
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            // Le rapport d'avancement réveille l'interface régulièrement : elle dessine la barre de progression.
-            let waker = {
-                let (progress, ctx) = (progress.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    while !progress.finished.load(Ordering::Acquire) {
-                        std::thread::sleep(std::time::Duration::from_millis(120));
-                        ctx.request_repaint();
-                    }
-                })
-            };
             batch::run_batch(&items, &job, &out, &Selection::default(), &progress);
-            let _ = waker.join();
             ctx.request_repaint();
         });
     }
@@ -172,6 +165,9 @@ impl App {
         let mut open = true;
         let mut start = false;
         let running = self.batch.running();
+        if running {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        }
         let native = self.settings.taskbar_windows;
         crate::ui::extra_window(ctx, native, "batch_window", tr("b.title"), [600.0, 560.0], true, false, &mut open, |ui| {
             crate::dialog::setup(ui);

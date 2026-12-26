@@ -2,15 +2,27 @@
 
 use std::path::{Path, PathBuf};
 
-/// Pour un fichier situé dans une archive .DAT, on l'extrait d'abord dans le dossier temporaire.
+/// Pour un fichier situé dans une archive .DAT, on l'extrait d'abord dans un dossier temporaire dédié au processus.
 fn real_path(path: &Path) -> Result<PathBuf, String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     if crate::dat::is_virtual(path) {
         let data = crate::dat::read_any(path).map_err(|e| e.to_string())?;
-        let name = path.file_name().ok_or("nom de fichier invalide")?;
-        let dir = std::env::temp_dir().join("FalloutImageBrowser");
+        let name = path.file_name().ok_or("nom de fichier invalide")?.to_string_lossy();
+        let pid = std::process::id();
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let dir = base.join(format!("FalloutImageBrowser-{pid}"));
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let out = dir.join(name);
-        std::fs::write(&out, data).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let out = dir.join(format!("{seq}-{name}"));
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&out).map_err(|e| e.to_string())?;
+        f.write_all(&data).map_err(|e| e.to_string())?;
         Ok(out)
     } else {
         Ok(path.to_path_buf())
@@ -32,13 +44,15 @@ pub fn open_default(path: &Path) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 pub fn open_default(path: &Path) -> Result<(), String> {
     let p = real_path(path)?;
-    std::process::Command::new("open").arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
+    let p = p.canonicalize().unwrap_or(p);
+    std::process::Command::new("open").arg("--").arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
 pub fn open_default(path: &Path) -> Result<(), String> {
     let p = real_path(path)?;
-    std::process::Command::new("xdg-open").arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
+    let p = p.canonicalize().unwrap_or(p);
+    std::process::Command::new("xdg-open").arg("--").arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Ouvre l'explorateur du système sur un dossier, ou sur le dossier contenant le fichier en le sélectionnant.

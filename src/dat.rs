@@ -238,16 +238,20 @@ pub fn real_parent(path: &Path) -> Option<PathBuf> {
 pub fn walk(dir: &Path) -> Vec<(PathBuf, PathBuf)> {
     let Some((arch, inner)) = split(dir) else { return Vec::new() };
     let Ok(dat) = Dat::open(&arch) else { return Vec::new() };
-    let prefix = if inner.is_empty() { String::new() } else { format!("{}/", inner.to_lowercase()) };
+    let prefix_parts: Vec<String> = if inner.is_empty() { Vec::new() } else { inner.split('/').map(|s| s.to_lowercase()).collect() };
     let mut v = Vec::new();
     for e in &dat.entries {
-        if prefix.is_empty() || e.path.to_lowercase().starts_with(&prefix) {
-            let rel = &e.path[prefix.len()..];
+        let parts: Vec<&str> = e.path.split('/').collect();
+        if prefix_parts.is_empty() || (parts.len() > prefix_parts.len() && parts.iter().zip(&prefix_parts).all(|(a, b)| a.to_lowercase() == *b)) {
             let mut full = arch.clone();
-            for c in e.path.split('/') {
+            for c in &parts {
                 full.push(c);
             }
-            v.push((full, PathBuf::from(rel.replace('/', std::path::MAIN_SEPARATOR_STR))));
+            let mut rel = PathBuf::new();
+            for c in &parts[prefix_parts.len()..] {
+                rel.push(c);
+            }
+            v.push((full, rel));
         }
     }
     v
@@ -275,10 +279,10 @@ impl Dat {
 
     /// Fichier, dossier (la racine comprise) ou rien, pour un chemin interne (`""` = racine).
     fn stat_inner(&self, inner: &str) -> Option<Stat> {
-        if inner.is_empty() {
+        let key = norm(inner).to_lowercase();
+        if key.is_empty() {
             return Some(Stat::Dir);
         }
-        let key = inner.to_lowercase();
         if self.lookup.contains_key(&key) {
             Some(Stat::File)
         } else if self.dirs.contains_key(&key) {
@@ -477,7 +481,7 @@ impl Dat {
                         let mut packed = vec![0u8; fits(e.packed)?];
                         f.read_exact(&mut packed)?;
                         let mut out = Vec::with_capacity(cap);
-                        lzss(&packed, &mut out);
+                        lzss_limited(&packed, &mut out, MAX_ENTRY as usize)?;
                         Ok(out)
                     }
                     0x40 => {
@@ -485,15 +489,17 @@ impl Dat {
                         f.read_exact(&mut raw)?;
                         let mut out = Vec::with_capacity(cap);
                         let mut i = 0usize;
-                        while i + 2 <= raw.len() && out.len() < e.size as usize {
+                        let max_out = (e.size as usize).min(MAX_ENTRY as usize);
+                        while i + 2 <= raw.len() && out.len() < max_out {
                             let b = u16::from_be_bytes([raw[i], raw[i + 1]]);
                             i += 2;
                             let (n, stored) = ((b & 0x7FFF) as usize, b & 0x8000 != 0);
                             let end = (i + n).min(raw.len());
                             if stored {
-                                out.extend_from_slice(&raw[i..end]);
+                                let take = (end - i).min(max_out - out.len());
+                                out.extend_from_slice(&raw[i..i + take]);
                             } else {
-                                lzss(&raw[i..end], &mut out);
+                                lzss_limited(&raw[i..end], &mut out, MAX_ENTRY as usize)?;
                             }
                             i = end;
                         }
@@ -516,6 +522,10 @@ fn guarded<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 /// LZSS de Fallout 1 : anneau de 4096 octets rempli d'espaces, écriture à partir de 4078,
 /// octet de contrôle lu du bit de poids faible vers le fort (1 = octet brut, 0 = référence sur 2 octets).
 pub fn lzss(src: &[u8], out: &mut Vec<u8>) {
+    let _ = lzss_limited(src, out, usize::MAX);
+}
+
+fn lzss_limited(src: &[u8], out: &mut Vec<u8>, max_len: usize) -> Result<()> {
     let mut ring = [0x20u8; 4096];
     let mut r = 4078usize;
     let mut i = 0usize;
@@ -524,9 +534,12 @@ pub fn lzss(src: &[u8], out: &mut Vec<u8>) {
         i += 1;
         for bit in 0..8 {
             if i >= src.len() {
-                return;
+                return Ok(());
             }
             if flags >> bit & 1 == 1 {
+                if out.len() >= max_len {
+                    bail!("données LZSS trop grandes");
+                }
                 let c = src[i];
                 i += 1;
                 out.push(c);
@@ -534,12 +547,16 @@ pub fn lzss(src: &[u8], out: &mut Vec<u8>) {
                 r = (r + 1) & 0xFFF;
             } else {
                 if i + 1 >= src.len() {
-                    return;
+                    return Ok(());
                 }
                 let (b1, b2) = (src[i] as usize, src[i + 1] as usize);
                 i += 2;
                 let off = b1 | ((b2 & 0xF0) << 4);
-                for k in 0..(b2 & 0x0F) + 3 {
+                let run = (b2 & 0x0F) + 3;
+                if out.len().saturating_add(run) > max_len {
+                    bail!("données LZSS trop grandes");
+                }
+                for k in 0..run {
                     let c = ring[(off + k) & 0xFFF];
                     out.push(c);
                     ring[r] = c;
@@ -548,6 +565,7 @@ pub fn lzss(src: &[u8], out: &mut Vec<u8>) {
             }
         }
     }
+    Ok(())
 }
 
 /// Compresseur LZSS minimal (octets bruts uniquement) : sert aux tests.

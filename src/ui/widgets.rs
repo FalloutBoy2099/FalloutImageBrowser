@@ -67,6 +67,7 @@ pub(super) fn gradient_slider(ui: &mut Ui, value: &mut f32, width: f32, track: i
     let bar = Rect::from_min_max(pos2(rect.left() + HANDLE, rect.center().y - 5.5), pos2(rect.right() - HANDLE, rect.center().y + 5.5));
     let mut changed = false;
     if (resp.dragged() || resp.clicked())
+        && bar.width() > 0.0
         && let Some(p) = resp.interact_pointer_pos()
     {
         *value = ((p.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
@@ -113,7 +114,9 @@ pub(super) fn palette_grid(ui: &mut Ui, pal: &Palette) -> Option<(bool, [u8; 4])
     let alt = ui.input(|i| i.modifiers.alt);
     let (left, right) = (alt && resp.clicked(), alt && resp.secondary_clicked());
     let mut picked = None;
-    if let Some(p) = resp.hover_pos() {
+    if let Some(p) = resp.hover_pos()
+        && rect.contains(p)
+    {
         let (x, y) = (((p.x - rect.left()) / cell) as usize, ((p.y - rect.top()) / cell) as usize);
         if x < 16 && y < 16 {
             let i = y * 16 + x;

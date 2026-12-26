@@ -462,7 +462,7 @@ pub(crate) fn exif_section(data: &[u8]) -> Option<Section> {
     let ex = ::exif::Reader::new().read_from_container(&mut std::io::Cursor::new(data)).ok()?;
     let mut s = Section { title: "sec.exif".into(), items: Vec::new() };
     for f in ex.fields() {
-        if f.ifd_num == ::exif::In::THUMBNAIL || f.tag == ::exif::Tag::MakerNote || f.tag == ::exif::Tag::UserComment && false {
+        if f.ifd_num == ::exif::In::THUMBNAIL || f.tag == ::exif::Tag::MakerNote {
             continue;
         }
         let mut v = f.display_value().with_unit(&ex).to_string();

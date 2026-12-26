@@ -85,48 +85,24 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     let n = w * h;
     let two = maxval > 255;
     let scale = |v: usize| -> u8 { (v.min(maxval) * 255 / maxval) as u8 };
-    // Échantillons (n × depth) en entiers.
-    let mut samples = vec![0usize; n * depth];
-    match kind {
-        1..=3 => {
-            for s in samples.iter_mut() {
-                let word = if kind == 1 {
-                    // PBM ASCII : les chiffres peuvent être collés.
-                    t.skip_ws();
-                    let c = *data.get(t.p).ok_or_else(|| anyhow!("PNM : données tronquées"))?;
-                    t.p += 1;
-                    (c - b'0') as usize
-                } else {
-                    t.num()?
-                };
-                *s = word;
-            }
-        }
-        4 => {
-            let rb = w.div_ceil(8);
-            let body = data.get(t.p..t.p + rb * h).ok_or_else(|| anyhow!("PNM : données tronquées"))?;
-            for y in 0..h {
-                for x in 0..w {
-                    samples[y * w + x] = ((body[y * rb + x / 8] >> (7 - x % 8)) & 1) as usize;
-                }
-            }
-        }
-        _ => {
-            let bps = if two { 2 } else { 1 };
-            let body = data.get(t.p..t.p + n * depth * bps).ok_or_else(|| anyhow!("PNM : données tronquées"))?;
-            for (i, s) in samples.iter_mut().enumerate() {
-                *s = if two { u16::from_be_bytes([body[i * 2], body[i * 2 + 1]]) as usize } else { body[i] as usize };
-            }
-        }
+    let pbm = kind == 1 || kind == 4 || tupl == "BLACKANDWHITE";
+    // Valide la taille minimale des données avant d'allouer la sortie.
+    let rem = data.len().saturating_sub(t.p);
+    let min_bytes = match kind {
+        1 => n,
+        2 | 3 => n * depth,
+        4 => w.div_ceil(8) * h,
+        _ => n * depth * if two { 2 } else { 1 },
+    };
+    if rem < min_bytes {
+        bail!("PNM : données tronquées");
     }
     let mut out = vec![255u8; n * 4];
-    let pbm = kind == 1 || kind == 4 || tupl == "BLACKANDWHITE";
-    for i in 0..n {
-        let s = &samples[i * depth..i * depth + depth];
+    let write_px = |out: &mut [u8], i: usize, s: &[usize]| {
         let o = i * 4;
         if pbm {
             // PBM : 1 = noir ; PAM BLACKANDWHITE : 1 = blanc.
-            let v = if kind == 7 { s[0] * 255 } else { (1 - s[0].min(1)) * 255 } as u8;
+            let v = if kind == 7 { s[0].min(1) * 255 } else { (1 - s[0].min(1)) * 255 } as u8;
             out[o..o + 3].fill(v);
         } else if depth >= 3 {
             out[o] = scale(s[0]);
@@ -140,6 +116,50 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
             out[o..o + 3].fill(v);
             if depth == 2 {
                 out[o + 3] = scale(s[1]);
+            }
+        }
+    };
+    let mut s = [0usize; 4];
+    match kind {
+        1..=3 => {
+            for i in 0..n {
+                for slot in s.iter_mut().take(depth) {
+                    *slot = if kind == 1 {
+                        // PBM ASCII : les chiffres peuvent être collés.
+                        t.skip_ws();
+                        let c = *data.get(t.p).ok_or_else(|| anyhow!("PNM : données tronquées"))?;
+                        t.p += 1;
+                        match c {
+                            b'0' => 0,
+                            b'1' => 1,
+                            _ => bail!("PNM : pixel PBM invalide"),
+                        }
+                    } else {
+                        t.num()?
+                    };
+                }
+                write_px(&mut out, i, &s[..depth]);
+            }
+        }
+        4 => {
+            let rb = w.div_ceil(8);
+            let body = &data[t.p..t.p + rb * h];
+            for y in 0..h {
+                for x in 0..w {
+                    s[0] = ((body[y * rb + x / 8] >> (7 - x % 8)) & 1) as usize;
+                    write_px(&mut out, y * w + x, &s[..1]);
+                }
+            }
+        }
+        _ => {
+            let bps = if two { 2 } else { 1 };
+            let body = &data[t.p..t.p + n * depth * bps];
+            for i in 0..n {
+                for c in 0..depth {
+                    let idx = i * depth + c;
+                    s[c] = if two { u16::from_be_bytes([body[idx * 2], body[idx * 2 + 1]]) as usize } else { body[idx] as usize };
+                }
+                write_px(&mut out, i, &s[..depth]);
             }
         }
     }

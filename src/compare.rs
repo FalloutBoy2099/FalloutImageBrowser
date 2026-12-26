@@ -28,6 +28,9 @@ impl Diff {
 /// Compare deux images RVBA (4 octets par pixel). Si les dimensions diffèrent, seule la zone commune (coin haut-gauche) est comparée.
 pub fn diff(a: &[u8], aw: usize, ah: usize, b: &[u8], bw: usize, bh: usize) -> Diff {
     let (w, h) = (aw.min(bw), ah.min(bh));
+    if a.len() < aw.saturating_mul(ah).saturating_mul(4) || b.len() < bw.saturating_mul(bh).saturating_mul(4) {
+        return Diff { rgba: Vec::new(), width: 0, height: 0, differing: 0, total: 0, max_delta: 0, same_size: aw == bw && ah == bh };
+    }
     let mut rgba = vec![0u8; w * h * 4];
     let (mut differing, mut max_delta) = (0usize, 0u8);
     for y in 0..h {

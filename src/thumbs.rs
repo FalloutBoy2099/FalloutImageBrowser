@@ -28,13 +28,19 @@ struct Entry {
     used: u64,
 }
 
+struct QueueState {
+    jobs: Vec<(Key, PalPolicy, u64)>,
+    shutdown: bool,
+}
+
 struct Queue {
-    jobs: Mutex<Vec<(Key, PalPolicy)>>,
+    state: Mutex<QueueState>,
     cv: Condvar,
 }
 
 struct Out {
     key: Key,
+    epoch: u64,
     image: Option<ColorImage>,
 }
 
@@ -44,6 +50,14 @@ pub struct Thumbs {
     cache: HashMap<Key, Entry>,
     in_flight: HashSet<Key>,
     tick: u64,
+    epoch: u64,
+}
+
+impl Drop for Thumbs {
+    fn drop(&mut self) {
+        self.q.state.lock().unwrap_or_else(|e| e.into_inner()).shutdown = true;
+        self.q.cv.notify_all();
+    }
 }
 
 /// Image réduite pour tenir dans une boîte de `px` pixels (plus grand côté) ; une image plus petite reste à sa taille.
@@ -72,36 +86,42 @@ fn make(key: &Key, policy: &PalPolicy) -> Option<ColorImage> {
 
 impl Thumbs {
     pub fn new(ctx: egui::Context) -> Thumbs {
-        let q = Arc::new(Queue { jobs: Mutex::new(Vec::new()), cv: Condvar::new() });
+        let q = Arc::new(Queue { state: Mutex::new(QueueState { jobs: Vec::new(), shutdown: false }), cv: Condvar::new() });
         let (tx, rx) = channel::<Out>();
         let n = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) / 2).clamp(1, 3);
         for _ in 0..n {
             let (q, tx, ctx) = (q.clone(), tx.clone(), ctx.clone());
             std::thread::spawn(move || {
                 loop {
-                    let (key, policy) = {
-                        let mut g = q.jobs.lock().unwrap();
+                    let (key, policy, epoch) = {
+                        let mut g = q.state.lock().unwrap_or_else(|e| e.into_inner());
                         loop {
-                            if !g.is_empty() {
-                                break g.remove(0);
+                            if g.shutdown {
+                                return;
                             }
-                            g = q.cv.wait(g).unwrap();
+                            if !g.jobs.is_empty() {
+                                break g.jobs.remove(0);
+                            }
+                            g = q.cv.wait(g).unwrap_or_else(|e| e.into_inner());
                         }
                     };
                     let image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&key, &policy))).ok().flatten();
-                    if tx.send(Out { key, image }).is_err() {
+                    if tx.send(Out { key, epoch, image }).is_err() {
                         return;
                     }
                     ctx.request_repaint();
                 }
             });
         }
-        Thumbs { q, rx, cache: HashMap::new(), in_flight: HashSet::new(), tick: 0 }
+        Thumbs { q, rx, cache: HashMap::new(), in_flight: HashSet::new(), tick: 0, epoch: 0 }
     }
 
     /// Reçoit les miniatures terminées.
     pub fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(out) = self.rx.try_recv() {
+            if out.epoch != self.epoch {
+                continue;
+            }
             self.in_flight.remove(&out.key);
             let thumb = match out.image {
                 Some(img) => {
@@ -137,17 +157,17 @@ impl Thumbs {
 
     /// Les miniatures visibles qu'il reste à produire, dans l'ordre : remplace la file d'attente (ce qui n'est plus visible est abandonné).
     pub fn want(&mut self, visible: Vec<Key>, policy: &PalPolicy) {
-        let mut g = self.q.jobs.lock().unwrap();
-        for (k, _) in g.drain(..) {
+        let mut g = self.q.state.lock().unwrap_or_else(|e| e.into_inner());
+        for (k, _, _) in g.jobs.drain(..) {
             self.in_flight.remove(&k);
         }
         for k in visible {
             if !self.cache.contains_key(&k) && !self.in_flight.contains(&k) {
                 self.in_flight.insert(k.clone());
-                g.push((k, policy.clone()));
+                g.jobs.push((k, policy.clone(), self.epoch));
             }
         }
-        if !g.is_empty() {
+        if !g.jobs.is_empty() {
             self.q.cv.notify_all();
         }
     }
@@ -158,6 +178,9 @@ impl Thumbs {
 
     /// Oublie toutes les miniatures (palette changée, dossier relu).
     pub fn clear(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
         self.cache.clear();
+        self.in_flight.clear();
+        self.q.state.lock().unwrap_or_else(|e| e.into_inner()).jobs.clear();
     }
 }

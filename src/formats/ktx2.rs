@@ -348,6 +348,9 @@ fn encode_block(px: &[[f32; 4]; 16]) -> [u8; 16] {
 
 /// Compresse une image RGBA en BC7 (blocs 4×4 ; les bords sont complétés en répétant le dernier pixel).
 pub fn bc7_encode(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
     let (bw, bh) = (w.div_ceil(4), h.div_ceil(4));
     let mut out = Vec::with_capacity(bw * bh * 16);
     for by in 0..bh {

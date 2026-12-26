@@ -12,11 +12,13 @@ pub struct PalDlg {
     /// Nom du fichier (sans extension) et dossier de sortie en cours de saisie.
     pub name: String,
     pub out_dir: String,
+    /// Cache du nombre de couleurs extraites : (chemin, fallout_pal) -> nombre de couleurs opaques.
+    cached_count: Option<(std::path::PathBuf, bool, usize)>,
 }
 
 impl PalDlg {
     pub fn new(id: &str) -> PalDlg {
-        PalDlg { open: false, fmt: PalFormat::from_id(id).unwrap_or(PalFormat::FalloutPal), error: None, name: String::new(), out_dir: String::new() }
+        PalDlg { open: false, fmt: PalFormat::from_id(id).unwrap_or(PalFormat::FalloutPal), error: None, name: String::new(), out_dir: String::new(), cached_count: None }
     }
 }
 
@@ -25,6 +27,7 @@ impl App {
         if self.shown.is_some() {
             self.pal_dlg.open = true;
             self.pal_dlg.error = None;
+            self.pal_dlg.cached_count = None;
             if let Some(s) = &self.shown {
                 self.pal_dlg.name = crate::batch::stem_of(&s.loaded.path);
                 let dir = self.settings.pal_dir.clone().or_else(|| crate::dat::real_parent(&s.loaded.path));
@@ -41,7 +44,6 @@ impl App {
             self.pal_dlg.open = false;
             return;
         };
-        let stem = crate::batch::stem_of(&loaded.path);
         let (mut save, mut close) = (false, false);
         let name = self.pal_dlg.name.trim().to_string();
         let out_dir = std::path::PathBuf::from(self.pal_dlg.out_dir.trim());
@@ -49,10 +51,16 @@ impl App {
         let target = out_dir.join(format!("{name}.{}", self.pal_dlg.fmt.ext()));
         let exists = !invalid && target.exists();
         let can_save = !invalid && !exists && !self.pal_dlg.out_dir.trim().is_empty();
-        let ncolors = palette_export::encode(self.pal_dlg.fmt, &loaded.pic, &stem).ok().map(|_| {
-            let ex = palette_export::extract(&loaded.pic, self.pal_dlg.fmt == PalFormat::FalloutPal);
-            (0..256).filter(|&i| ex.palette.used[i] && ex.palette.colors[i][3] > 0).count()
-        });
+        let fallout_pal = self.pal_dlg.fmt == PalFormat::FalloutPal;
+        let ncolors = match &self.pal_dlg.cached_count {
+            Some((p, fp, n)) if *p == loaded.path && *fp == fallout_pal => Some(*n),
+            _ => {
+                let ex = palette_export::extract(&loaded.pic, fallout_pal);
+                let n = (0..256).filter(|&i| ex.palette.used[i] && ex.palette.colors[i][3] > 0).count();
+                self.pal_dlg.cached_count = Some((loaded.path.clone(), fallout_pal, n));
+                Some(n)
+            }
+        };
         let modal = egui::Modal::new(egui::Id::new("palette_modal")).frame(crate::dialog::frame(ctx)).show(ctx, |ui| {
             ui.set_width(480.0);
             crate::dialog::setup(ui);

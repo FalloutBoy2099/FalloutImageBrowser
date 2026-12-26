@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 /// Caractères interdits dans un nom de fichier (ceux de Windows ; `/` l'est partout).
 const FORBIDDEN: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 
+/// Noms réservés par Windows (périphériques).
+const RESERVED: &[&str] =
+    &["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"];
+
 /// Un nom de fichier est utilisable : non vide, sans séparateur ni caractère interdit ou de contrôle, sans point ni espace final.
 pub fn validate_name(name: &str) -> Result<()> {
     let n = name.trim();
@@ -19,6 +23,10 @@ pub fn validate_name(name: &str) -> Result<()> {
     }
     if n.ends_with('.') || name.ends_with(' ') {
         bail!("le nom ne peut pas finir par un point ou un espace");
+    }
+    let stem = n.split('.').next().unwrap_or("");
+    if RESERVED.iter().any(|r| stem.eq_ignore_ascii_case(r)) {
+        bail!("nom de fichier réservé ({stem})");
     }
     Ok(())
 }
@@ -58,8 +66,11 @@ pub fn copy_to(src: &Path, dir: &Path) -> Result<PathBuf> {
     }
     std::fs::copy(src, &dest).map_err(|e| anyhow!("{} : {e}", dest.display()))?;
     if let Some(pal) = sibling_pal(src) {
-        // La palette suit l'image sous le même nom, même si l'image a dû être renommée.
-        let _ = std::fs::copy(&pal, dest.with_extension(pal.extension().unwrap_or_default()));
+        // La palette suit l'image sous le même nom, sans écraser une palette existante.
+        let target = dest.with_extension(pal.extension().unwrap_or_default());
+        if !target.exists() {
+            let _ = std::fs::copy(&pal, &target);
+        }
     }
     Ok(dest)
 }
@@ -70,13 +81,30 @@ pub fn move_to(src: &Path, dir: &Path) -> Result<PathBuf> {
     if dat::is_virtual(src) {
         bail!("un fichier d'une archive ne peut pas être déplacé");
     }
-    if dir.canonicalize().ok() == src.parent().and_then(|p| p.canonicalize().ok()) {
+    if !dir.is_dir() {
+        bail!("{} : dossier introuvable", dir.display());
+    }
+    if matches!((dir.canonicalize().ok(), src.parent().and_then(|p| p.canonicalize().ok())), (Some(a), Some(b)) if a == b) {
         bail!("le fichier est déjà dans ce dossier");
     }
-    let dest = copy_to(src, dir)?;
+    let dest = free_path(dir, &file_name(src)?);
+    let pal = sibling_pal(src);
+    if std::fs::rename(src, &dest).is_ok() {
+        if let Some(pal) = pal {
+            let target = dest.with_extension(pal.extension().unwrap_or_default());
+            if !target.exists() && std::fs::rename(&pal, &target).is_err() && std::fs::copy(&pal, &target).is_ok() {
+                let _ = std::fs::remove_file(&pal);
+            }
+        }
+        return Ok(dest);
+    }
+    std::fs::copy(src, &dest).map_err(|e| anyhow!("{} : {e}", dest.display()))?;
     std::fs::remove_file(src).map_err(|e| anyhow!("{} : {e}", src.display()))?;
-    if let Some(pal) = sibling_pal(src) {
-        let _ = std::fs::remove_file(pal);
+    if let Some(pal) = pal {
+        let target = dest.with_extension(pal.extension().unwrap_or_default());
+        if !target.exists() && std::fs::copy(&pal, &target).is_ok() {
+            let _ = std::fs::remove_file(pal);
+        }
     }
     Ok(dest)
 }
@@ -90,7 +118,8 @@ pub fn rename(src: &Path, new_name: &str) -> Result<PathBuf> {
     let new_name = new_name.trim();
     validate_name(new_name)?;
     let dest = src.with_file_name(new_name);
-    if dest != src && dest.exists() && dest.canonicalize().ok() != src.canonicalize().ok() {
+    let same = matches!((dest.canonicalize().ok(), src.canonicalize().ok()), (Some(a), Some(b)) if a == b);
+    if dest != src && dest.exists() && !same {
         bail!("un fichier nommé « {new_name} » existe déjà");
     }
     std::fs::rename(src, &dest).map_err(|e| anyhow!("{} : {e}", dest.display()))?;

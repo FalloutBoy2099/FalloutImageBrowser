@@ -65,9 +65,19 @@ fn read_block(d: &[u8], p: usize, len: usize) -> Option<(Vec<u8>, usize)> {
         return None;
     }
     let count = len.div_ceil(chunk);
+    // Vérifie le premier sous-bloc avant d'allouer le tampon complet du calque.
+    let q0 = p + 5;
+    let (num0, size0) = (be32(d, q0)? as usize, be32(d, q0 + 4)? as usize);
+    if num0 >= count {
+        return None;
+    }
+    let raw0 = d.get(q0 + 8..q0.checked_add(8)?.checked_add(size0)?)?;
+    if version == 0 && (raw0.len() < 2 || raw0[0] != 0x1F || raw0[1] != 0x8B) {
+        return None;
+    }
     let mut buf = vec![0u8; len];
     let mut seen = vec![false; count];
-    let mut q = p + 5;
+    let mut q = q0;
     for _ in 0..count {
         let (num, size) = (be32(d, q)? as usize, be32(d, q + 4)? as usize);
         q += 8;
@@ -83,9 +93,9 @@ fn read_block(d: &[u8], p: usize, len: usize) -> Option<(Vec<u8>, usize)> {
             if raw.len() < 2 || raw[0] != 0x1F || raw[1] != 0x8B {
                 return None;
             }
-            let mut v = Vec::with_capacity(want);
-            flate2::read::GzDecoder::new(raw).read_to_end(&mut v).ok()?;
-            if v.len() < want {
+            let mut v = Vec::with_capacity(want.min(1 << 20));
+            flate2::read::GzDecoder::new(raw).take(want as u64 + 1).read_to_end(&mut v).ok()?;
+            if v.len() < want || v.len() > want {
                 return None;
             }
             buf[off..off + want].copy_from_slice(&v[..want]);
@@ -134,31 +144,32 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
         Some((rgba.width(), rgba.height(), rgba.into_raw()))
     });
 
-    // Calques : blocs de pixels consécutifs (BGRA).
+    // Calques : blocs de pixels consécutifs (BGRA), fusionnés au fil de l'eau.
     let len = w * h * 4;
-    let mut layers: Vec<Vec<u8>> = Vec::new();
-    if let Some((first, mut end)) = find_first_block(data, body, len) {
-        layers.push(first);
-        while layers.len() < nlayers {
+    let mut canvas = vec![0u8; len];
+    let mut found = 0usize;
+    if let Some((mut first, mut end)) = find_first_block(data, body, len) {
+        for p in first.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        blend_over(&mut canvas, w, h, &first, w, h, 0, 0, 1.0);
+        found += 1;
+        while found < nlayers {
             match read_block(data, end, len).or_else(|| find_first_block(data, end, len)) {
-                Some((b, e)) => {
-                    layers.push(b);
+                Some((mut b, e)) => {
+                    for p in b.chunks_exact_mut(4) {
+                        p.swap(0, 2);
+                    }
+                    blend_over(&mut canvas, w, h, &b, w, h, 0, 0, 1.0);
+                    found += 1;
                     end = e;
                 }
                 None => break,
             }
         }
     }
-    let mut canvas = vec![0u8; len];
-    for l in &layers {
-        let mut rgba = l.clone();
-        for p in rgba.chunks_exact_mut(4) {
-            p.swap(0, 2);
-        }
-        blend_over(&mut canvas, w, h, &rgba, w, h, 0, 0, 1.0);
-    }
     // Contrôle par la miniature : écart moyen après réduction.
-    let mut use_layers = layers.len() == nlayers && !layers.is_empty();
+    let mut use_layers = found == nlayers && found > 0;
     if let (true, Some((tw, th, t))) = (use_layers && nlayers > 1, &thumb) {
         let (tw, th) = (*tw as usize, *th as usize);
         let (mut diff, mut n) = (0u64, 0u64);

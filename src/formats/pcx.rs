@@ -25,6 +25,9 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     if encoding != 1 && encoding != 0 {
         bail!("encodage PCX inconnu");
     }
+    if !matches!((bits, planes), (8, 1) | (8, 3) | (8, 4) | (1, 1..=4) | (4, 1) | (2, 1)) {
+        bail!("PCX non pris en charge ({bits} bits × {planes} plans)");
+    }
     let line = planes * bpl;
     if bpl == 0 || line == 0 {
         bail!("PCX invalide");
@@ -35,7 +38,7 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     }
     let mut body_pos = 128;
     // Taille décompressée annoncée : impossible si les données sont trop courtes (une série RLE donne au plus 63 octets pour 2).
-    let need = line.checked_mul(h).ok_or_else(|| anyhow!("PCX : dimensions excessives"))?;
+    let need = line.checked_mul(h).filter(|&n| n <= MAX_ANIM_BYTES).ok_or_else(|| anyhow!("PCX : dimensions excessives"))?;
     let have_max = data.len().saturating_sub(128).saturating_mul(if encoding == 1 { 32 } else { 1 });
     if need > have_max {
         bail!("données PCX tronquées");
@@ -170,8 +173,8 @@ fn rle_line(out: &mut Vec<u8>, line: &[u8]) {
 
 pub fn encode(p: &Prepared) -> Result<Vec<u8>> {
     let f = p.first();
-    if f.width > 65535 || f.height > 65535 {
-        bail!("image trop grande pour le format PCX");
+    if f.width == 0 || f.height == 0 || f.width > 65534 || f.height > 65535 {
+        bail!("dimensions invalides pour le format PCX");
     }
     let (w, h) = (f.width as usize, f.height as usize);
     let bpl = (w + 1) & !1;

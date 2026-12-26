@@ -72,10 +72,15 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     pic.palette = Some(palette);
     pic.bpp = 8;
     let delay = 1000 / pic.fps;
+    let mut total_bytes = 0usize;
     for h in &hdrs {
         check_dims(h.w.max(1) as u64, h.h.max(1) as u64)?;
-        let block = r.bytes(h.size)?;
         let n = h.w * h.h;
+        total_bytes = total_bytes.saturating_add(n.max(1));
+        if total_bytes > MAX_ANIM_BYTES {
+            bail!("ART : mémoire d'animation excessive");
+        }
+        let block = r.bytes(h.size)?;
         let mut px = vec![0u8; n];
         if h.size == n {
             px.copy_from_slice(block);
@@ -160,11 +165,10 @@ pub fn encode(p: &Prepared) -> Result<Vec<u8>> {
         let src_dir = r % p.directions.max(1);
         let mut dir_total = 0usize;
         for f in 0..fpd {
-            let fr = &p.frames[src_dir * fpd + f];
+            let fr = p.frames.get(src_dir * fpd + f).ok_or_else(|| anyhow!("ART : nombre d'images insuffisant"))?;
             let OutData::Indexed(idx) = &fr.data else { bail!("ART : image indexée requise") };
-            let bottom_up = idx.clone();
-            let enc = rle(&bottom_up);
-            let data = if enc.len() >= bottom_up.len() { bottom_up } else { enc };
+            let enc = rle(idx);
+            let data = if enc.len() >= idx.len() { idx.clone() } else { enc };
             dir_total += data.len();
             blocks.push((fr.width, fr.height, data, -fr.pos.0, -fr.pos.1));
         }

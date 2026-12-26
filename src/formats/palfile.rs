@@ -35,7 +35,10 @@ fn parse(data: &[u8], ext: &str) -> Result<(Palette, &'static str, Option<String
         let name = xml.find("<Colorset").and_then(|i| attr(&xml[i..xml[i..].find('>').map(|e| i + e)?], "name")).map(|s| s.to_string());
         let mut colors = Vec::new();
         let mut from = 0;
-        while let Some(i) = xml[from..].find("<RGB").or_else(|| xml[from..].find("<sRGB")) {
+        while let Some(i) = match (xml[from..].find("<RGB"), xml[from..].find("<sRGB")) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        } {
             let s = from + i;
             let e = xml[s..].find('>').map(|e| s + e).unwrap_or(xml.len());
             let tag = &xml[s..e];

@@ -19,9 +19,25 @@ impl App {
         self.slideshow_t = ctx.input(|i| i.time);
     }
 
+    pub fn any_modal_open(&self) -> bool {
+        self.conv.open
+            || self.show_about
+            || self.show_cli_help
+            || self.pal_dlg.open
+            || self.expand_confirm.is_some()
+            || self.folder_dlg.is_some()
+            || self.rename_dlg.is_some()
+            || self.anim_dlg.is_some()
+            || self.frm_dlg.is_some()
+            || self.asm_dlg.is_some()
+            || self.remap_dlg.is_some()
+            || self.cmp_dlg.is_some()
+            || self.bg_picker_open
+    }
+
     /// Diaporama : image suivante à intervalle régulier, en revenant à la première après la dernière.
     pub fn tick_slideshow(&mut self, ctx: &egui::Context) {
-        if !self.slideshow {
+        if !self.slideshow || self.files.len() <= 1 || self.any_modal_open() {
             return;
         }
         let now = ctx.input(|i| i.time);
@@ -51,7 +67,7 @@ impl App {
     pub fn copy_image(&mut self, ctx: &egui::Context) {
         let Some(s) = &self.shown else { return };
         let pic = &s.loaded.pic;
-        let f = &pic.frames[pic.frame_index(s.dir, s.frame)];
+        let Some(f) = pic.frame(s.dir, s.frame) else { return };
         let rgba = frame_to_rgba(f, pic.palette.as_ref());
         let image = ColorImage::from_rgba_unmultiplied([f.width as usize, f.height as usize], &rgba);
         ctx.copy_image(image);
@@ -170,9 +186,12 @@ impl App {
                         Some(next) => self.show_file(ctx, &next),
                         None => {
                             self.shown = None;
+                            self.index = None;
                             self.error = None;
                         }
                     }
+                } else if self.tree.selected_dir.as_deref() == Some(dest.as_path()) {
+                    self.reload_dir_keep_view();
                 }
                 self.toast(i18n::trf(if mv { "t.moved_to" } else { "t.copied_to" }, &[("path", new.display().to_string())]));
             }

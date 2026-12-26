@@ -1,12 +1,12 @@
 //! État de la fenêtre de conversion : réglages en cours, estimation de la taille du fichier produit.
 
 use crate::convert::*;
+use crate::convert_settings::*;
 use crate::formats::{self, EncodeOpts, PngLevel};
 use crate::i18n::tr;
 use crate::imageops::{DitherMethod, ImageOps, Resample, Resize};
 use crate::loader::{Loaded, load_pal_file};
 use crate::model::*;
-use crate::convert_settings::*;
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -312,7 +312,7 @@ impl ConvertUi {
     pub(crate) fn update_estimate(&mut self, ctx: &egui::Context) {
         let Some((loaded, sel)) = self.source.clone() else { return };
         let sig = self.signature();
-        if let Some((done_sig, r)) = self.estimate.done.lock().unwrap().take() {
+        if let Some((done_sig, r)) = self.estimate.done.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.estimate.running = false;
             if done_sig == sig {
                 self.estimate.value = Some(r);
@@ -348,7 +348,7 @@ impl ConvertUi {
                 Ok((bytes.len(), w, h))
             }))
             .unwrap_or_else(|_| Err("erreur interne".into()));
-            *done.lock().unwrap() = Some((sig, r));
+            *done.lock().unwrap_or_else(|e| e.into_inner()) = Some((sig, r));
             ctx.request_repaint();
         });
     }
@@ -377,4 +377,3 @@ impl ConvertUi {
         ui.end_row();
     }
 }
-

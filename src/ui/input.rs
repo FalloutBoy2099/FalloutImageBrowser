@@ -32,19 +32,7 @@ impl App {
             }
         }
         // Les fenêtres modales (conversion, À propos...) bloquent tout le reste : rien d'autre ne réagit.
-        if self.conv.open
-            || self.show_about
-            || self.pal_dlg.open
-            || self.expand_confirm.is_some()
-            || self.folder_dlg.is_some()
-            || self.rename_dlg.is_some()
-            || self.anim_dlg.is_some()
-            || self.frm_dlg.is_some()
-            || self.asm_dlg.is_some()
-            || self.remap_dlg.is_some()
-            || self.cmp_dlg.is_some()
-            || self.bg_picker_open
-        {
+        if self.any_modal_open() {
             return;
         }
         // Dépôt de fichiers / dossiers : un fichier ouvre son dossier, qui devient le dossier courant.
@@ -116,6 +104,9 @@ impl App {
             } else if pressed(Key::Num3) {
                 self.load_custom_palette(ctx);
             }
+            return;
+        }
+        if alt {
             return;
         }
         if pressed(Key::F1) {

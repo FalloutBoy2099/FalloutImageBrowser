@@ -256,8 +256,9 @@ impl App {
                 self.tree.collapse_others(&path);
             }
         }
-        if let Some((i, on_arrow)) = action {
-            let row = self.tree.rows[i].clone();
+        if let Some((i, on_arrow)) = action
+            && let Some(row) = self.tree.rows.get(i).cloned()
+        {
             match row.kind {
                 RowKind::Dir { .. } => {
                     if on_arrow {

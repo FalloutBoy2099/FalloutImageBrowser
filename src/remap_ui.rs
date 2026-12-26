@@ -153,15 +153,17 @@ impl App {
             close |= crate::dialog::title(ui, &tr("rmp.title"));
             ui.label(egui::RichText::new(dlg.source.path.display().to_string()).weak());
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(tr("rmp.target"));
-                if ui.selectable_label(dlg.target_file.is_none(), tr("rmp.fallout")).clicked() {
-                    use_fallout = true;
-                }
-                let name = dlg.target_file.as_ref().map(|(_, n)| n.clone()).unwrap_or_else(|| tr("rmp.file"));
-                if ui.selectable_label(dlg.target_file.is_some(), name).clicked() {
-                    pick = true;
-                }
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tr("rmp.target"));
+                    if ui.selectable_label(dlg.target_file.is_none(), tr("rmp.fallout")).clicked() {
+                        use_fallout = true;
+                    }
+                    let name = dlg.target_file.as_ref().map(|(_, n)| n.clone()).unwrap_or_else(|| tr("rmp.file"));
+                    if ui.selectable_label(dlg.target_file.is_some(), name).clicked() {
+                        pick = true;
+                    }
+                });
             });
             ui.add_space(6.0);
             ui.horizontal_top(|ui| {
@@ -196,9 +198,7 @@ impl App {
             dlg.target_file = None;
             dlg.dirty = true;
         }
-        if pick
-            && let Some(path) = rfd::FileDialog::new().add_filter("PAL", &["pal", "PAL"]).set_title(tr("rmp.file")).pick_file()
-        {
+        if pick && let Some(path) = rfd::FileDialog::new().add_filter("PAL", &["pal", "PAL"]).set_title(tr("rmp.file")).pick_file() {
             match crate::loader::load_pal_file(&path) {
                 Ok(p) => {
                     dlg.target_file = Some((Arc::new(p), path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
@@ -210,7 +210,7 @@ impl App {
         if save {
             Self::start_save(ctx, &mut dlg);
         }
-        if !(close || modal.should_close()) {
+        if !((close || modal.should_close()) && dlg.save_job.is_none()) {
             self.remap_dlg = Some(dlg);
         }
     }

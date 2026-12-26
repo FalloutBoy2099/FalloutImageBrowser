@@ -52,7 +52,11 @@ pub fn decode(orig: &[u8]) -> Result<Picture> {
     let patched = patch_palette(orig);
     let is_palette = patched.is_some();
     let data: &[u8] = patched.as_deref().unwrap_or(orig);
-    let mut d = Decoder::new(Cursor::new(data)).map_err(|e| anyhow!("TIFF : {e}"))?.with_limits(Limits::unlimited());
+    let mut limits = Limits::default();
+    limits.decoding_buffer_size = MAX_ANIM_BYTES;
+    limits.intermediate_buffer_size = MAX_ANIM_BYTES;
+    limits.ifd_value_size = 16 * 1024 * 1024;
+    let mut d = Decoder::new(Cursor::new(data)).map_err(|e| anyhow!("TIFF : {e}"))?.with_limits(limits);
     let (w, h) = d.dimensions().map_err(|e| anyhow!("TIFF : {e}"))?;
     check_dims(w as u64, h as u64)?;
     let (w, h) = (w as usize, h as usize);
@@ -266,7 +270,8 @@ pub fn encode(p: &Prepared) -> Result<Vec<u8>> {
         }
     }
     let cmap_off = o.len() as u32;
-    if let (OutData::Indexed(_), Some(pal)) = (&f.data, &p.palette) {
+    if let OutData::Indexed(_) = &f.data {
+        let Some(pal) = &p.palette else { bail!("TIFF : palette manquante") };
         for ch in 0..3 {
             for i in 0..256 {
                 let c = if pal.used[i] { pal.colors[i] } else { [0, 0, 0, 255] };
@@ -289,9 +294,6 @@ pub fn encode(p: &Prepared) -> Result<Vec<u8>> {
         (279, 4, 1, pix_len.to_le_bytes()),
         (284, 3, 1, short(1)),
     ];
-    if spp == 2 {
-        // non utilisé : cas gris+alpha non produit
-    }
     if photo == 3 {
         e.push((320, 3, 768, cmap_off.to_le_bytes()));
     }

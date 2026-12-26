@@ -38,11 +38,19 @@ impl Store {
     /// Écrit une valeur texte ; renvoie faux si le support de stockage n'est pas accessible. Rien n'est écrit si la valeur
     /// enregistrée est déjà identique (la sauvegarde périodique ne touche donc ni le registre ni le disque sans changement).
     pub fn write(&mut self, name: &str, value: &str) -> bool {
-        self.cache.insert(name.to_string(), value.to_string());
-        if imp::read(&self.place, name).as_deref() == Some(value) {
+        if self.cache.get(name).map(String::as_str) == Some(value) {
             return true;
         }
-        imp::write(&self.place, name, value)
+        if imp::read(&self.place, name).as_deref() == Some(value) {
+            self.cache.insert(name.to_string(), value.to_string());
+            return true;
+        }
+        if imp::write(&self.place, name, value) {
+            self.cache.insert(name.to_string(), value.to_string());
+            true
+        } else {
+            false
+        }
     }
 
     /// Supprime une valeur.
@@ -95,7 +103,8 @@ fn default_place() -> String {
 mod imp {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteKeyValueW, RegGetValueW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
+        RegSetValueExW,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -158,7 +167,7 @@ mod imp {
 
     fn file(dir: &str, name: &str) -> Option<std::path::PathBuf> {
         // Le nom ne doit jamais sortir du dossier.
-        (!dir.is_empty() && !name.contains(['/', '\\']) && !name.is_empty()).then(|| Path::new(dir).join(name))
+        (!dir.is_empty() && !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])).then(|| Path::new(dir).join(name))
     }
 
     pub fn write(dir: &str, name: &str, value: &str) -> bool {

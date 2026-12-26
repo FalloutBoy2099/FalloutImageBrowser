@@ -9,13 +9,12 @@ use std::borrow::Cow;
 pub fn canvas_size(pic: &Picture, dir: usize) -> (u32, u32) {
     if pic.frames_per_dir > 1 {
         let (x0, y0, x1, y1) = pic.dir_bounds(dir);
-        let (w, h) = ((x1 - x0) as i64, (y1 - y0) as i64);
-        if w > 0 && h > 0 && w * h <= 64_000_000 {
+        let (w, h) = (x1 as i64 - x0 as i64, y1 as i64 - y0 as i64);
+        if w > 0 && h > 0 && w.saturating_mul(h) <= 64_000_000 {
             return (w as u32, h as u32);
         }
     }
-    let f = &pic.frames[pic.frame_index(dir, 0)];
-    (f.width, f.height)
+    pic.frame(dir, 0).map(|f| (f.width, f.height)).unwrap_or((1, 1))
 }
 
 /// Décalage de l'image `frame` dans le canevas de la direction (0, 0 pour une image seule ou qui remplit le canevas).
@@ -24,8 +23,12 @@ fn canvas_offset(pic: &Picture, dir: usize, frame: &Frame) -> (i32, i32) {
     if pic.frames_per_dir <= 1 || (cw == frame.width && ch == frame.height) {
         return (0, 0);
     }
-    let (x0, y0, _, _) = pic.dir_bounds(dir);
-    (frame.pos.0 - x0, frame.pos.1 - y0)
+    let (x0, y0, x1, y1) = pic.dir_bounds(dir);
+    let (bw, bh) = (x1 as i64 - x0 as i64, y1 as i64 - y0 as i64);
+    if bw != cw as i64 || bh != ch as i64 {
+        return (0, 0);
+    }
+    ((frame.pos.0 as i64 - x0 as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32, (frame.pos.1 as i64 - y0 as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32)
 }
 
 /// Réduit une image RVBA pour que ses deux côtés tiennent dans `max_side` pixels (inchangée si elle y tient déjà).
@@ -57,21 +60,32 @@ pub fn render_rgba_cow(pic: &Picture, dir: usize, f: usize) -> (usize, usize, Co
 
 /// Comme `render_rgba_cow`, avec une palette de remplacement (animation de palette).
 pub fn render_rgba_cow_pal<'a>(pic: &'a Picture, dir: usize, f: usize, pal: Option<&Palette>) -> (usize, usize, Cow<'a, [u8]>) {
-    let frame = &pic.frames[pic.frame_index(dir, f)];
+    let Some(frame) = pic.frame(dir, f) else {
+        return (1, 1, Cow::Owned(vec![0, 0, 0, 0]));
+    };
     let (cw, ch) = canvas_size(pic, dir);
     let rgba = frame_to_rgba_cow(frame, pal.or(pic.palette.as_ref()));
     if pic.frames_per_dir <= 1 || (cw == frame.width && ch == frame.height) {
         return (frame.width as usize, frame.height as usize, rgba);
     }
     let (ox, oy) = canvas_offset(pic, dir, frame);
-    let (ox, oy) = (ox as usize, oy as usize);
     let (cw, ch) = (cw as usize, ch as usize);
+    let (fw, fh) = (frame.width as usize, frame.height as usize);
     let mut canvas = vec![0u8; cw * ch * 4];
-    for y in 0..frame.height as usize {
-        let dst = ((oy + y) * cw + ox) * 4;
-        let src = y * frame.width as usize * 4;
-        let n = frame.width as usize * 4;
-        if dst + n <= canvas.len() {
+    for y in 0..fh {
+        let dy = oy as i64 + y as i64;
+        if dy < 0 || dy >= ch as i64 {
+            continue;
+        }
+        let x0 = (-ox as i64).max(0) as usize;
+        let x1 = ((cw as i64 - ox as i64).min(fw as i64)).max(0) as usize;
+        if x1 <= x0 {
+            continue;
+        }
+        let dst = (dy as usize * cw + (ox as i64 + x0 as i64) as usize) * 4;
+        let src = (y * fw + x0) * 4;
+        let n = (x1 - x0) * 4;
+        if src + n <= rgba.len() && dst + n <= canvas.len() {
             canvas[dst..dst + n].copy_from_slice(&rgba[src..src + n]);
         }
     }
@@ -113,13 +127,22 @@ pub fn dir_grid(pic: &Picture) -> DirGrid {
         y1 = y1.max(b.3);
     }
     let rows = if n <= 3 { 1 } else { 2 };
-    DirGrid { n, cols: n.div_ceil(rows), rows, cell_w: (x1 - x0).max(1) as u32, cell_h: (y1 - y0).max(1) as u32, x0, y0 }
+    let cols = n.div_ceil(rows);
+    let mut cw = (x1 as i64 - x0 as i64).clamp(1, u32::MAX as i64);
+    let mut ch = (y1 as i64 - y0 as i64).clamp(1, u32::MAX as i64);
+    let total = (cols as i64).saturating_mul(cw).saturating_mul(rows as i64).saturating_mul(ch);
+    if total > 64_000_000 {
+        let side = ((64_000_000 / (cols * rows).max(1)) as f64).sqrt().max(1.0) as i64;
+        cw = cw.min(side);
+        ch = ch.min(side);
+    }
+    DirGrid { n, cols, rows, cell_w: cw as u32, cell_h: ch as u32, x0, y0 }
 }
 
 impl DirGrid {
     /// Taille de l'ensemble.
     pub fn size(&self) -> (u32, u32) {
-        (self.cols as u32 * self.cell_w, self.rows as u32 * self.cell_h)
+        ((self.cols as u32).saturating_mul(self.cell_w), (self.rows as u32).saturating_mul(self.cell_h))
     }
 
     /// Coin haut-gauche de la cellule de la direction `d`.
@@ -225,6 +248,9 @@ impl Transform {
 
     /// Coordonnées dans l'image d'origine (`w` × `h`) du pixel (`tx`, `ty`) de l'image transformée.
     pub fn source_of(&self, tx: usize, ty: usize, w: usize, h: usize) -> (usize, usize) {
+        if w == 0 || h == 0 {
+            return (0, 0);
+        }
         // Avant la rotation, l'image est l'originale retournée.
         let (fx, fy) = match self.quarter_turns % 4 {
             0 => (tx, ty),
@@ -276,6 +302,7 @@ impl Transform {
 
 /// Réduit l'image d'un facteur `k` (moyenne des blocs `k` × `k`, pondérée par l'alpha) : (pixels, largeur, hauteur).
 pub fn box_downscale(rgba: &[u8], w: usize, h: usize, k: usize) -> (Vec<u8>, usize, usize) {
+    let k = k.max(1);
     let (nw, nh) = (w.div_ceil(k), h.div_ceil(k));
     let mut out = vec![0u8; nw * nh * 4];
     out.par_chunks_mut((nw * 4).max(4)).enumerate().for_each(|(y, row)| {
@@ -323,7 +350,7 @@ pub fn pixel_info(pic: &Picture, dir: usize, frame: usize, x: i32, y: i32) -> Op
     if x < 0 || y < 0 || x >= cw as i32 || y >= ch as i32 {
         return None;
     }
-    let f = &pic.frames[pic.frame_index(dir, frame)];
+    let f = pic.frame(dir, frame)?;
     let (ox, oy) = canvas_offset(pic, dir, f);
     let (lx, ly) = (x - ox, y - oy);
     if lx < 0 || ly < 0 || lx >= f.width as i32 || ly >= f.height as i32 {
@@ -331,9 +358,12 @@ pub fn pixel_info(pic: &Picture, dir: usize, frame: usize, x: i32, y: i32) -> Op
     }
     let at = ly as usize * f.width as usize + lx as usize;
     Some(match &f.pixels {
-        Pixels::Rgba(v) => PixelInfo { x, y, rgba: v[at * 4..at * 4 + 4].try_into().unwrap(), index: None },
+        Pixels::Rgba(v) => {
+            let px = v.get(at * 4..at * 4 + 4)?.try_into().ok()?;
+            PixelInfo { x, y, rgba: px, index: None }
+        }
         Pixels::Indexed(idx) => {
-            let i = idx[at];
+            let i = *idx.get(at)?;
             let rgba = match &pic.palette {
                 Some(p) if p.used[i as usize] => p.colors[i as usize],
                 Some(_) => [0, 0, 0, 255],

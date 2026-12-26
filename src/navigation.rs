@@ -162,6 +162,7 @@ impl App {
             clock: 0.0,
             cycle_ok: crate::cycling::uses_cycling(&l.pic),
             cycle_phase: 0,
+            hist: None,
         });
         // Origine fixe : la vue garde sa place, le canevas replace l'ancrage de la nouvelle image au même endroit.
         let keep_view = self.settings.lock_origin && !self.fit && matches!(l.pic.format, Format::Frm | Format::Art | Format::Spr);

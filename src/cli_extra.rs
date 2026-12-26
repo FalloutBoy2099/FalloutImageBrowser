@@ -27,14 +27,12 @@ pub fn run_assemble(args: &[String]) -> i32 {
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         let parsed: Result<(), String> = match a.as_str() {
-            "-o" | "--out" => {
-                out = it.next().cloned();
-                Ok(())
+            "-h" | "--help" => {
+                println!("usage: assemble <IMAGE>... -o <OUT.frm> [--directions N] [--fps N] [--action N] [-p PAL] [--dither]");
+                return 0;
             }
-            "-p" | "--pal" => {
-                pal = it.next().cloned();
-                Ok(())
-            }
+            "-o" | "--out" => it.next().cloned().map(|v| out = Some(v)).ok_or_else(|| "-o needs a value".into()),
+            "-p" | "--pal" => it.next().cloned().map(|v| pal = Some(v)).ok_or_else(|| "-p needs a value".into()),
             "--directions" => number(it.next(), "--directions").map(|n| opt.directions = n as usize),
             "--fps" => number(it.next(), "--fps").map(|n| opt.fps = n),
             "--action" => number(it.next(), "--action").map(|n| opt.action_frame = n),
@@ -74,17 +72,19 @@ pub fn run_assemble(args: &[String]) -> i32 {
         .and_then(|src| {
             opt.dir_shift = src.dir_shift;
             assemble::assemble_frm(src.frames, &opt)
-        }).map_err(|e| e.to_string()).and_then(|bytes| {
-        let out = PathBuf::from(&out);
-        let dir = out.parent().filter(|d| !d.as_os_str().is_empty()).map(|d| d.to_path_buf()).unwrap_or_default();
-        let ext = out.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "frm".into());
-        if !dir.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(&dir);
-        }
-        let target = batch::unique_path(&dir, &batch::stem_of(&out), &ext, Path::new(""));
-        std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
-        Ok(target)
-    });
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            let out = PathBuf::from(&out);
+            let dir = out.parent().filter(|d| !d.as_os_str().is_empty()).map(|d| d.to_path_buf()).unwrap_or_default();
+            let ext = out.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "frm".into());
+            if !dir.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(&dir);
+            }
+            let target = batch::unique_path(&dir, &batch::stem_of(&out), &ext, Path::new(""));
+            std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
+            Ok(target)
+        });
     match result {
         Ok(t) => {
             println!("OK    {} image file(s)  ->  {}", inputs.len(), t.display());
@@ -102,14 +102,42 @@ pub fn run_remap(args: &[String]) -> i32 {
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "-p" | "--pal" => target = it.next().cloned(),
-            "-o" | "--out" => out = it.next().cloned(),
-            "--read-pal" => read_pal = it.next().cloned(),
+            "-h" | "--help" => {
+                println!("usage: remap <INPUT> -p <PAL|fallout> [-o FILE_OR_DIR] [--read-pal P]");
+                return 0;
+            }
+            "-p" | "--pal" => match it.next().cloned() {
+                Some(v) => target = Some(v),
+                None => {
+                    eprintln!("error: -p needs a value");
+                    return 2;
+                }
+            },
+            "-o" | "--out" => match it.next().cloned() {
+                Some(v) => out = Some(v),
+                None => {
+                    eprintln!("error: -o needs a value");
+                    return 2;
+                }
+            },
+            "--read-pal" => match it.next().cloned() {
+                Some(v) => read_pal = Some(v),
+                None => {
+                    eprintln!("error: --read-pal needs a value");
+                    return 2;
+                }
+            },
             s if s.starts_with('-') => {
                 eprintln!("error: unknown option: {s}");
                 return 2;
             }
-            _ => input = Some(PathBuf::from(a)),
+            _ => {
+                if input.is_some() {
+                    eprintln!("error: unexpected extra argument: {a}");
+                    return 2;
+                }
+                input = Some(PathBuf::from(a));
+            }
         }
     }
     let (Some(input), Some(target)) = (input, target) else {
@@ -140,7 +168,13 @@ pub fn run_remap(args: &[String]) -> i32 {
         let (bytes, ext) = (&out_file.bytes, out_file.ext);
         let with_pal = out_file.pal.is_some();
         let t = match out {
-            Some(o) if !Path::new(&o).is_dir() && Path::new(&o).extension().is_some() => PathBuf::from(o),
+            Some(o) if !Path::new(&o).is_dir() && Path::new(&o).extension().is_some() => {
+                let p = PathBuf::from(o);
+                if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                p
+            }
             other => {
                 let dir = match other {
                     Some(o) => PathBuf::from(o),
@@ -179,6 +213,10 @@ pub fn run_thumbnail(args: &[String]) -> i32 {
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
+            "-h" | "--help" => {
+                println!("usage: thumbnail [-s SIZE] <INPUT> <OUT.png>");
+                return 0;
+            }
             "-s" | "--size" => match number(it.next(), "--size") {
                 Ok(n) => size = n.clamp(8, 2048),
                 Err(e) => {

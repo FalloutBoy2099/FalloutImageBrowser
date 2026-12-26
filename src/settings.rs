@@ -289,7 +289,6 @@ impl Default for Settings {
     }
 }
 
-
 impl crate::app::App {
     /// Efface les préférences enregistrées (registre / dossier de configuration) et revient aux réglages par défaut.
     pub fn reset_preferences(&mut self, ctx: &egui::Context) {

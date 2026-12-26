@@ -63,8 +63,8 @@ impl App {
         let s = self.shown.as_mut()?;
         let pic = &s.loaded.pic;
         // Animation de palette : à chaque cran, les textures déjà dessinées sont périmées.
-        let cycled = (cycling && s.cycle_ok).then(|| crate::cycling::cycled(pic.palette.as_ref().unwrap(), now_ms));
-        if cycled.is_some() {
+        let do_cycle = cycling && s.cycle_ok && pic.palette.is_some();
+        if do_cycle {
             let ph = crate::cycling::phase(now_ms);
             if ph != s.cycle_phase {
                 s.cycle_phase = ph;
@@ -81,6 +81,7 @@ impl App {
         if let Some(e) = s.tex.get_mut(&key) {
             e.used = pass;
         } else {
+            let cycled = do_cycle.then(|| crate::cycling::cycled(pic.palette.as_ref().unwrap(), now_ms));
             let cap = if pic.is_animated() { 96 } else { 8 };
             let k = 1usize << level;
             let (cw, ch, rgba) = if all {
@@ -109,7 +110,7 @@ impl App {
                     None => break,
                 }
             }
-            let pixelated = matches!(pic.frames[0].pixels, Pixels::Indexed(_)) || w.max(h) <= 512;
+            let pixelated = pic.frames.first().is_some_and(|f| matches!(f.pixels, Pixels::Indexed(_))) || w.max(h) <= 512;
             let mag = match smoothing {
                 Smoothing::Auto if pixelated => egui::TextureFilter::Nearest,
                 Smoothing::Off => egui::TextureFilter::Nearest,
@@ -658,14 +659,10 @@ impl App {
         if changed {
             let fit = self.fit;
             if let Some(s) = &mut self.shown {
-                let dir_changed = s.dir != dir;
                 s.playing = playing;
                 s.dir = dir;
                 s.frame = frame;
                 s.clock = 0.0;
-                if dir_changed {
-                    s.tex.clear();
-                }
             }
             if !fit {
                 // conserver zoom/position

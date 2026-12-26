@@ -163,8 +163,13 @@ pub fn decode_til(data: &[u8]) -> Result<Picture> {
     };
     let mut pic = Picture::new(Format::Til);
     let want = count_hint.filter(|c| (1..=4096).contains(c)).unwrap_or(1);
+    let mut total_bytes = 0usize;
     for _ in 0..want {
         let (w, h, rgba, end) = read_short_zar(data, at, &pal)?;
+        total_bytes = total_bytes.saturating_add(rgba.len());
+        if total_bytes > MAX_ANIM_BYTES {
+            bail!("TIL : mémoire d'animation excessive");
+        }
         pic.frames.push(Frame { width: w as u32, height: h as u32, pixels: Pixels::Rgba(rgba), pos: (0, 0), delay_ms: Some(100) });
         match find(data, b"<zar>", end, 64) {
             Some(n) => at = n,
@@ -224,16 +229,18 @@ pub fn decode_spr(data: &[u8]) -> Result<Picture> {
     let max_frames = anims.iter().map(|a| a.frames).max().unwrap_or(1).max(1);
     let mut pic = Picture::new(Format::Spr);
     let mut total_frames = 0usize;
+    let mut total_bytes = 0usize;
     for anim in anims.iter().filter(|a| a.frames * a.dirs > 0) {
         total_frames += anim.frames * anim.dirs;
         if total_frames > 40_000 {
             break;
         }
         let end = starts.iter().copied().find(|s| *s > anim.data_offset).unwrap_or(data.len());
-        let frames = decode_animation(data, anim, end, anchor)?;
+        let frames = decode_animation(data, anim, end, anchor, &mut total_bytes)?;
         pic.dir_groups.push((anim.name.clone(), pic.dir_labels.len(), anim.dirs));
+        let mut iter = frames.into_iter();
         for d in 0..anim.dirs {
-            let mut dir_frames: Vec<Frame> = frames[d * anim.frames..(d + 1) * anim.frames].to_vec();
+            let mut dir_frames: Vec<Frame> = iter.by_ref().take(anim.frames).collect();
             let last_pos = dir_frames.last().map(|f| f.pos).unwrap_or((0, 0));
             while dir_frames.len() < max_frames {
                 dir_frames.push(Frame { width: 1, height: 1, pixels: Pixels::Rgba(vec![0, 0, 0, 0]), pos: last_pos, delay_ms: Some(100) });
@@ -262,16 +269,20 @@ pub fn decode_spr(data: &[u8]) -> Result<Picture> {
 }
 
 /// Images (direction par direction) d'une animation de SPR.
-fn decode_animation(data: &[u8], anim: &Anim, end: usize, anchor: (i64, i64)) -> Result<Vec<Frame>> {
+fn decode_animation(data: &[u8], anim: &Anim, end: usize, anchor: (i64, i64), total_bytes: &mut usize) -> Result<Vec<Frame>> {
     let version = *data.get(anim.data_offset + 2).ok_or_else(|| anyhow!("SPR tronqué"))?;
     let payload: Vec<u8> = match version {
         b'1' => data.get(anim.data_offset + 4..end).ok_or_else(|| anyhow!("SPR tronqué"))?.to_vec(),
         b'2' => {
             let expected = le32(data, anim.data_offset + 4).ok_or_else(|| anyhow!("SPR tronqué"))?;
-            let mut v = Vec::with_capacity(expected.min(1 << 28));
+            let mut v = Vec::with_capacity(expected.min(1 << 24));
             flate2::read::ZlibDecoder::new(data.get(anim.data_offset + 8..end).ok_or_else(|| anyhow!("SPR tronqué"))?)
+                .take(MAX_ANIM_BYTES as u64 + 1)
                 .read_to_end(&mut v)
                 .map_err(|e| anyhow!("SPR zlib : {e}"))?;
+            if v.len() > MAX_ANIM_BYTES {
+                bail!("SPR : flux zlib trop grand");
+            }
             v
         }
         v => bail!("SPR : version de bloc inconnue ({:?})", v as char),
@@ -290,6 +301,11 @@ fn decode_animation(data: &[u8], anim: &Anim, end: usize, anchor: (i64, i64)) ->
     }
     // Flux d'images « en couches » : quatre couches par image et direction, chacune avec sa palette et sa position.
     if let Some(frames) = decode_layered(&payload, &palettes, p, anim, anchor, version) {
+        let added: usize = frames.iter().map(|f| f.width as usize * f.height as usize * 4).sum();
+        *total_bytes = total_bytes.saturating_add(added);
+        if *total_bytes > MAX_ANIM_BYTES {
+            bail!("SPR : mémoire d'animation excessive");
+        }
         return Ok(frames);
     }
     let pal = &palettes[0];
@@ -303,9 +319,15 @@ fn decode_animation(data: &[u8], anim: &Anim, end: usize, anchor: (i64, i64)) ->
                 let (w, h) = (le32(&payload, z + 8).unwrap_or(0), le32(&payload, z + 12).unwrap_or(0));
                 let def = payload.get(z + 16).copied().unwrap_or(0);
                 let size = le32(&payload, z + 17).unwrap_or(0);
-                cursor = z + 21 + size;
-                if w * h > 64_000_000 {
+                cursor = z.saturating_add(21).saturating_add(size);
+                let px_count = w.checked_mul(h).ok_or_else(|| anyhow!("SPR : image trop grande"))?;
+                if px_count > 64_000_000 {
                     bail!("SPR : image trop grande");
+                }
+                let frame_bytes = px_count.max(1).saturating_mul(4);
+                *total_bytes = total_bytes.saturating_add(frame_bytes);
+                if *total_bytes > MAX_ANIM_BYTES {
+                    bail!("SPR : mémoire d'animation excessive");
                 }
                 let rgba = if w == 0 || h == 0 {
                     vec![0, 0, 0, 0]

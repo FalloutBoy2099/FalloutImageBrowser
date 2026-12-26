@@ -375,7 +375,7 @@ impl App {
         let n = pic.dir_len(s.dir);
         let mut guard = 0;
         loop {
-            let delay = pic.frames[pic.frame_index(s.dir, s.frame)].delay_ms.unwrap_or(100).max(10) as f32;
+            let delay = pic.frame(s.dir, s.frame).and_then(|f| f.delay_ms).unwrap_or(100).max(10) as f32;
             if s.clock < delay || guard > 64 {
                 if guard > 64 {
                     s.clock = 0.0;

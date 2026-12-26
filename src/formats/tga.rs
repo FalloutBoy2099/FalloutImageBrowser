@@ -22,6 +22,7 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     let id = r.bytes(id_len)?;
     let rle = img_type >= 9;
     let base = if rle { img_type - 8 } else { img_type };
+    let alpha_bits = desc & 0x0F;
     let mut palette = None;
     if cmap_type == 1 {
         let eb = (cmap_bits as usize).div_ceil(8);
@@ -36,7 +37,7 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
                     [exp5(r5), exp5(g5), exp5(b5), 255]
                 }
                 24 => [e[2], e[1], e[0], 255],
-                32 => [e[2], e[1], e[0], 255],
+                32 => [e[2], e[1], e[0], if alpha_bits > 0 { e[3] } else { 255 }],
                 _ => bail!("palette TGA {cmap_bits} bits non prise en charge"),
             };
             if let Some(slot) = (i + cmap_first < 256).then_some(i + cmap_first) {
@@ -52,31 +53,30 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     }
     // Pixels bruts dans l'ordre du fichier.
     let n = w * h;
-    let mut raw = vec![0u8; n * bytes_pp];
-    if !rle {
-        let src = r.bytes(n * bytes_pp)?;
-        raw.copy_from_slice(src);
+    let raw: std::borrow::Cow<'_, [u8]> = if !rle {
+        std::borrow::Cow::Borrowed(r.bytes(n * bytes_pp)?)
     } else {
+        let mut buf = vec![0u8; n * bytes_pp];
         let mut o = 0usize;
-        while o < raw.len() {
+        while o < buf.len() {
             let c = r.u8()?;
             let cnt = (c & 0x7F) as usize + 1;
-            let take = (cnt * bytes_pp).min(raw.len() - o);
+            let take = (cnt * bytes_pp).min(buf.len() - o);
             if c & 0x80 != 0 {
                 let px = r.bytes(bytes_pp)?;
                 for k in 0..take / bytes_pp {
-                    raw[o + k * bytes_pp..o + (k + 1) * bytes_pp].copy_from_slice(px);
+                    buf[o + k * bytes_pp..o + (k + 1) * bytes_pp].copy_from_slice(px);
                 }
             } else {
                 let src = r.bytes(cnt * bytes_pp)?;
-                raw[o..o + take].copy_from_slice(&src[..take]);
+                buf[o..o + take].copy_from_slice(&src[..take]);
             }
             o += take;
         }
-    }
+        std::borrow::Cow::Owned(buf)
+    };
     let top = desc & 0x20 != 0;
     let right = desc & 0x10 != 0;
-    let alpha_bits = desc & 0x0F;
     let mut pic;
     let place = |x: usize, y: usize| -> usize {
         let dy = if top { y } else { h - 1 - y };
@@ -99,11 +99,6 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
                 }
                 Some(p)
             } else {
-                if cmap_first != 0 {
-                    for v in idx.iter_mut() {
-                        *v = v.wrapping_sub(cmap_first as u8);
-                    }
-                }
                 palette
             };
             pic = Picture::single(Format::Tga, w as u32, h as u32, Pixels::Indexed(idx), pal);

@@ -49,13 +49,15 @@ fn resources(res: &[u8]) -> (Option<f64>, Option<u16>) {
             break;
         }
         let size = u32::from_be_bytes(res[sp..sp + 4].try_into().unwrap()) as usize;
-        let data = res.get(sp + 4..sp + 4 + size).unwrap_or(&[]);
+        let Some(end) = sp.checked_add(4).and_then(|s| s.checked_add(size)) else { break };
+        let data = res.get(sp + 4..end).unwrap_or(&[]);
         match id {
             0x03ED if data.len() >= 4 => dpi = Some(u32::from_be_bytes(data[..4].try_into().unwrap()) as f64 / 65536.0),
             0x0417 if data.len() >= 2 => transp = Some(u16::from_be_bytes([data[0], data[1]])),
             _ => {}
         }
-        p = sp + 4 + ((size + 1) & !1);
+        let Some(next) = sp.checked_add(4).and_then(|s| s.checked_add(size.saturating_add(1) & !1)) else { break };
+        p = next;
     }
     (dpi, transp)
 }
@@ -118,8 +120,9 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
             planar = vec![0u8; total];
             for (row, ch) in table.chunks_exact(cw).enumerate() {
                 let len = if cw == 2 { u16::from_be_bytes([ch[0], ch[1]]) as usize } else { u32::from_be_bytes(ch.try_into().unwrap()) as usize };
-                let src = rest.get(p..p + len).ok_or_else(|| anyhow!("données RLE tronquées"))?;
-                p += len;
+                let end = p.checked_add(len).ok_or_else(|| anyhow!("données RLE tronquées"))?;
+                let src = rest.get(p..end).ok_or_else(|| anyhow!("données RLE tronquées"))?;
+                p = end;
                 let dst = &mut planar[row * row_bytes..(row + 1) * row_bytes];
                 let (mut i, mut o) = (0usize, 0usize);
                 while i < src.len() && o < row_bytes {
@@ -142,8 +145,8 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
             }
         }
         2 | 3 => {
-            planar = Vec::with_capacity(total);
-            flate2::read::ZlibDecoder::new(rest).read_to_end(&mut planar).map_err(|e| anyhow!("PSD zip : {e}"))?;
+            planar = Vec::with_capacity(total.min(1 << 24));
+            flate2::read::ZlibDecoder::new(rest).take(total as u64 + 1).read_to_end(&mut planar).map_err(|e| anyhow!("PSD zip : {e}"))?;
             if planar.len() < total {
                 bail!("données PSD insuffisantes");
             }
@@ -214,6 +217,10 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
         }
         pic = Picture::single(Format::Psd, w as u32, h as u32, Pixels::Indexed(idx), Some(pal));
     } else {
+        let supported = matches!((mode, channels), (0 | 1 | 2 | 7 | 8, _) | (3 | 9, 3..) | (4, 4..));
+        if !supported {
+            bail!("PSD : mode couleur non pris en charge ({}, {channels} canaux)", mode_name(mode));
+        }
         let mut out = vec![255u8; w * h * 4];
         let alpha = |nch: usize| if merged_alpha && channels > nch { Some(nch) } else { None };
         for y in 0..h {

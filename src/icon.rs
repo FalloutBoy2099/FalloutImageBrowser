@@ -13,6 +13,9 @@ pub fn to_ico(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut bodies: Vec<Vec<u8>> = Vec::new();
     for (s, rgba) in images {
         let s = *s;
+        if rgba.len() < (s as usize).saturating_mul(s as usize).saturating_mul(4) {
+            continue;
+        }
         let mut d = Vec::new();
         d.extend_from_slice(&40u32.to_le_bytes());
         d.extend_from_slice(&s.to_le_bytes());

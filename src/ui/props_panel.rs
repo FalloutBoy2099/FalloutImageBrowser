@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::i18n::{self, tr};
 use crate::icons::{Icon, icon_button, small_icon_button};
-use crate::model::frame_to_rgba;
+use crate::model::frame_to_rgba_cow;
 use crate::props::{collect_props, props_json, props_text, props_xml};
 use eframe::egui::{self, Color32, Ui, vec2};
 
@@ -137,6 +137,7 @@ impl App {
             ui.add_space(3.0);
         });
         let mut picked: Option<(bool, [u8; 4])> = None;
+        let mut computed_hist: Option<((usize, usize), super::histogram::Histogram)> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (sid, sec) in pic.sections.iter().enumerate() {
                 egui::CollapsingHeader::new(egui::RichText::new(tr(&sec.title)).strong()).id_salt(("sec", &sec.title)).default_open(sec.title != "sec.exif").show(ui, |ui| {
@@ -151,9 +152,10 @@ impl App {
                 });
             }
             // Image courante (animations / directions).
-            if pic.frames.len() > 1 {
+            if pic.frames.len() > 1
+                && let Some(f) = pic.frame(s.dir, s.frame)
+            {
                 egui::CollapsingHeader::new(egui::RichText::new(tr("sec.current")).strong()).default_open(true).show(ui, |ui| {
-                    let f = &pic.frames[pic.frame_index(s.dir, s.frame)];
                     egui::Grid::new("grid_cur").num_columns(2).striped(true).show(ui, |ui| {
                         if pic.directions > 1 {
                             ui.label(egui::RichText::new(tr("p.direction")).weak());
@@ -182,20 +184,21 @@ impl App {
                     picked = palette_grid(ui, pal);
                 });
             }
-            // Histogramme de l'image courante (calculé une fois par image affichée).
-            let f = &pic.frames[pic.frame_index(s.dir, s.frame)];
-            let key = egui::Id::new(("histogram", std::sync::Arc::as_ptr(&s.loaded) as usize, s.dir, s.frame));
-            let hist: std::sync::Arc<super::histogram::Histogram> = match ui.memory_mut(|m| m.data.get_temp(key)) {
-                Some(h) => h,
-                None => {
-                    let h = std::sync::Arc::new(super::histogram::compute(&frame_to_rgba(f, pic.palette.as_ref())));
-                    ui.memory_mut(|m| m.data.insert_temp(key, h.clone()));
-                    h
-                }
-            };
-            egui::CollapsingHeader::new(egui::RichText::new(tr("sec.histogram")).strong())
-                .default_open(true)
-                .show(ui, |ui| super::histogram::show(ui, &hist, &mut self.settings.histo));
+            // Histogramme de l'image courante (calculé paresseusement une seule fois si la section est ouverte).
+            let cached_hist = s.hist.as_ref().and_then(|(k, h)| (*k == (s.dir, s.frame)).then_some(h));
+            egui::CollapsingHeader::new(egui::RichText::new(tr("sec.histogram")).strong()).default_open(true).show(ui, |ui| {
+                let h = match cached_hist {
+                    Some(h) => h,
+                    None => {
+                        let new_h = match pic.frame(s.dir, s.frame) {
+                            Some(f) => super::histogram::compute(&frame_to_rgba_cow(f, pic.palette.as_ref())),
+                            None => [[0; 256]; 4],
+                        };
+                        &computed_hist.insert(((s.dir, s.frame), new_h)).1
+                    }
+                };
+                super::histogram::show(ui, h, &mut self.settings.histo);
+            });
         });
         if let Some((second, c)) = picked {
             if second {
@@ -211,6 +214,11 @@ impl App {
             Some(PropAction::Xml) => Some(props_xml(&collect_props(pic, s.dir, s.frame))),
             _ => None,
         };
+        if let Some(h) = computed_hist
+            && let Some(shown) = &mut self.shown
+        {
+            shown.hist = Some(h);
+        }
         if let Some(out) = info {
             ctx.copy_text(out);
             self.toast(tr("t.copied"));

@@ -26,7 +26,15 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     let global: Vec<u8> = dec.global_palette().map(|p| p.to_vec()).unwrap_or_default();
     let bg_index = dec.bg_color();
     let mut raws: Vec<Raw> = Vec::new();
+    let mut raw_bytes = 0usize;
     while let Some(f) = dec.read_next_frame().map_err(|e| anyhow!("GIF : {e}"))? {
+        raw_bytes = raw_bytes.saturating_add(f.buffer.len());
+        if raw_bytes > MAX_ANIM_BYTES {
+            bail!("GIF : mémoire d'animation excessive");
+        }
+        if !raws.is_empty() {
+            check_anim_budget(raws.len() + 1, cw * ch * 4)?;
+        }
         raws.push(Raw {
             left: f.left as usize,
             top: f.top as usize,
@@ -116,8 +124,8 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
             }
         }
         pic.frames_per_dir = n;
-        let total: u32 = pic.frames.iter().map(|f| f.delay_ms.unwrap_or(100)).sum();
-        pic.fps = ((n as u32 * 1000) / total.max(1)).max(1);
+        let total: u64 = pic.frames.iter().map(|f| f.delay_ms.unwrap_or(100) as u64).sum();
+        pic.fps = ((n as u64 * 1000) / total.max(1)).clamp(1, u32::MAX as u64) as u32;
     }
     pic.bpp = 8;
     let version = String::from_utf8_lossy(&data[..6.min(data.len())]).to_string();
@@ -129,7 +137,7 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     s.add("p.interlaced", if raws.iter().any(|r| r.interlaced) { "p.yes" } else { "p.no" });
     s.add("p.compression", "LZW");
     if n > 1 {
-        let total: u32 = raws.iter().map(|r| r.delay).sum();
+        let total: u64 = raws.iter().map(|r| r.delay as u64).sum();
         s.add("p.duration", format!("{:.2} s", total as f64 / 1000.0));
     }
     Ok(pic)

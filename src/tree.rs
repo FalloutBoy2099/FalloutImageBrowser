@@ -125,7 +125,11 @@ pub fn special_folders() -> Vec<(&'static str, PathBuf)> {
         // SAFETY : `p` reçoit une chaîne allouée par le système, terminée par zéro et libérée juste après la copie.
         unsafe {
             let hr = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut p);
-            if hr != 0 || p.is_null() {
+            if p.is_null() {
+                return None;
+            }
+            if hr != 0 {
+                CoTaskMemFree(p as *const _);
                 return None;
             }
             let mut len = 0;
@@ -341,6 +345,20 @@ impl Tree {
         for p in &chain {
             if p.as_os_str().is_empty() {
                 continue;
+            }
+            if Self::find_mut(&mut self.roots, p).is_none()
+                && (p.is_dir() || crate::dat::stat(p) == Some(crate::dat::Stat::Dir))
+                && let Some(parent) = p.parent()
+                && let Some(pn) = Self::find_mut(&mut self.roots, parent)
+            {
+                pn.load();
+                if !pn.children.iter().any(|c| c.path == *p) {
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.display().to_string());
+                    let mut node = DirNode::new(p.clone(), name);
+                    node.archive = crate::dat::is_archive_ext(p);
+                    pn.children.push(node);
+                    pn.children.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+                }
             }
             if let Some(n) = Self::find_mut(&mut self.roots, p) {
                 n.load();

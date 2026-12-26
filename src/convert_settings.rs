@@ -85,4 +85,3 @@ impl Default for ConvSettings {
 }
 
 pub type Outcome = Arc<Mutex<Option<Result<Vec<PathBuf>, String>>>>;
-

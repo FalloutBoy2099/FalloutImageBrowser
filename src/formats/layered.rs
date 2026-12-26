@@ -105,6 +105,10 @@ fn compose_ora(zip: &Zip, stack: &str, layers: &[&str]) -> Option<(u32, u32, Vec
 /// Superposition « Normal » d'une image RGBA (alpha non prémultiplié) sur le canevas.
 #[allow(clippy::too_many_arguments)]
 pub fn blend_over(canvas: &mut [u8], cw: usize, ch: usize, src: &[u8], sw: usize, sh: usize, ox: i64, oy: i64, opacity: f32) {
+    let opacity = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
+    if opacity <= 0.0 {
+        return;
+    }
     for y in 0..sh {
         let dy = y as i64 + oy;
         if dy < 0 || dy >= ch as i64 {
@@ -123,6 +127,9 @@ pub fn blend_over(canvas: &mut [u8], cw: usize, ch: usize, src: &[u8], sw: usize
             let d = &mut canvas[(dy as usize * cw + dx as usize) * 4..(dy as usize * cw + dx as usize) * 4 + 4];
             let da = d[3] as f32 / 255.0;
             let oa = sa + da * (1.0 - sa);
+            if oa <= 0.0 {
+                continue;
+            }
             for c in 0..3 {
                 d[c] = ((s[c] as f32 * sa + d[c] as f32 * da * (1.0 - sa)) / oa + 0.5) as u8;
             }

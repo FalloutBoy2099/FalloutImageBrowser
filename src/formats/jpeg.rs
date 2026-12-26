@@ -6,12 +6,13 @@ use std::io::Cursor;
 
 pub fn decode(data: &[u8]) -> Result<Picture> {
     let mut dec = image::codecs::jpeg::JpegDecoder::new(Cursor::new(data)).map_err(|e| anyhow!("JPEG : {e}"))?;
+    let (dw, dh) = dec.dimensions();
+    check_dims(dw as u64, dh as u64)?;
     let orientation = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(dec).map_err(|e| anyhow!("JPEG : {e}"))?;
     img.apply_orientation(orientation);
     let rgba = img.to_rgba8();
     let (w, h) = (rgba.width(), rgba.height());
-    check_dims(w as u64, h as u64)?;
     let mut pic = Picture::single(Format::Jpeg, w, h, Pixels::Rgba(rgba.into_raw()), None);
     let info = scan_markers(data);
     pic.bpp = info.components as u32 * info.precision as u32;

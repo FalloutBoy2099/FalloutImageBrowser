@@ -61,13 +61,13 @@ impl App {
         let name = self.conv.name.clone();
         self.conv.error = None;
         self.conv.running = true;
-        *self.conv.outcome.lock().unwrap() = None;
+        *self.conv.outcome.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let outcome = self.conv.outcome.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| batch::convert_loaded(&loaded, &sel, &job, &out_dir, Some(&name))))
                 .unwrap_or_else(|_| Err("erreur interne".into()));
-            *outcome.lock().unwrap() = Some(r);
+            *outcome.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
             ctx.request_repaint();
         });
     }
@@ -76,7 +76,7 @@ impl App {
         if !self.conv.running {
             return;
         }
-        let done = self.conv.outcome.lock().unwrap().take();
+        let done = self.conv.outcome.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some(res) = done else { return };
         self.conv.running = false;
         match res {

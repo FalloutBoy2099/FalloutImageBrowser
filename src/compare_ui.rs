@@ -29,6 +29,7 @@ pub struct CompareDlg {
     /// Pixels RVBA de la première image (largeur, hauteur, pixels), partagés avec le thread de calcul.
     left_px: Arc<(usize, usize, Vec<u8>)>,
     right: Option<Arc<Loaded>>,
+    right_size: Option<(usize, usize)>,
     mode: Mode,
     tex_left: Option<TextureHandle>,
     tex_right: Option<TextureHandle>,
@@ -52,6 +53,7 @@ impl App {
             left: s.loaded.clone(),
             left_px: Arc::new((w, h, rgba)),
             right: None,
+            right_size: None,
             mode: Mode::Side,
             tex_left,
             tex_right: None,
@@ -90,10 +92,12 @@ impl App {
         let Some(mut dlg) = self.cmp_dlg.take() else { return };
         if let Some(rx) = &dlg.job {
             match rx.try_recv() {
-                Ok(Ok(o)) => {
+                Ok(Ok(mut o)) => {
                     dlg.job = None;
+                    dlg.right_size = Some(o.size);
                     dlg.tex_right = crate::dialog::preview_texture(ctx, "cmp-right", o.size.0, o.size.1, o.rgba);
-                    dlg.tex_diff = crate::dialog::preview_texture(ctx, "cmp-diff", o.diff.width, o.diff.height, o.diff.rgba.clone());
+                    let diff_rgba = std::mem::take(&mut o.diff.rgba);
+                    dlg.tex_diff = crate::dialog::preview_texture(ctx, "cmp-diff", o.diff.width, o.diff.height, diff_rgba);
                     dlg.diff = Some(o.diff);
                     dlg.right = Some(Arc::new(o.loaded));
                 }
@@ -150,16 +154,21 @@ impl App {
             }
             if let Some(d) = &dlg.diff {
                 ui.add_space(4.0);
-                if !d.same_size {
-                    let (a, b) = (dlg.left.pic.frames.first(), dlg.right.as_ref().and_then(|r| r.pic.frames.first()));
-                    if let (Some(a), Some(b)) = (a, b) {
-                        ui.colored_label(ui.visuals().warn_fg_color, trf("cmp.size_differs", &[("a", format!("{}×{}", a.width, a.height)), ("b", format!("{}×{}", b.width, b.height))]));
-                    }
+                if !d.same_size
+                    && let Some((rw, rh)) = dlg.right_size
+                {
+                    ui.colored_label(ui.visuals().warn_fg_color, trf("cmp.size_differs", &[("a", format!("{}×{}", dlg.left_px.0, dlg.left_px.1)), ("b", format!("{rw}×{rh}"))]));
                 }
                 if d.differing == 0 {
                     ui.label(egui::RichText::new(tr(if d.same_size { "cmp.identical" } else { "cmp.common_identical" })).weak());
                 } else {
-                    ui.label(egui::RichText::new(trf("cmp.stats", &[("n", d.differing.to_string()), ("total", d.total.to_string()), ("pct", format!("{:.2}", d.percent())), ("max", d.max_delta.to_string())])).weak());
+                    ui.label(
+                        egui::RichText::new(trf(
+                            "cmp.stats",
+                            &[("n", d.differing.to_string()), ("total", d.total.to_string()), ("pct", format!("{:.2}", d.percent())), ("max", d.max_delta.to_string())],
+                        ))
+                        .weak(),
+                    );
                 }
             }
             if let Some(e) = &dlg.error {

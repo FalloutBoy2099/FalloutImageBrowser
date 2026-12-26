@@ -61,16 +61,25 @@ impl WinPrefs {
     }
 
     pub fn save(&self) {
-        let mut s = format!("remember_size={}
+        let mut s = format!(
+            "remember_size={}
 remember_pos={}
-", self.remember_size as u8, self.remember_pos as u8);
+",
+            self.remember_size as u8, self.remember_pos as u8
+        );
         if let Some(v) = self.size {
-            s += &format!("size={},{}
-", v[0], v[1]);
+            s += &format!(
+                "size={},{}
+",
+                v[0], v[1]
+            );
         }
         if let Some(v) = self.pos {
-            s += &format!("pos={},{}
-", v[0], v[1]);
+            s += &format!(
+                "pos={},{}
+",
+                v[0], v[1]
+            );
         }
         crate::store::Store::open().write(KEY, &s);
     }

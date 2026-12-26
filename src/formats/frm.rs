@@ -58,7 +58,7 @@ pub fn decode(data: &[u8], ctx: &DecodeCtx) -> Result<Picture> {
             if d == 0 && frame_rows.len() < 64 {
                 frame_rows.push(format!("{w}×{h}  ({dx:+}, {dy:+})"));
             }
-            pos += 12 + size.max(npx);
+            pos = pos.checked_add(12).and_then(|p| p.checked_add(size.max(npx))).ok_or_else(|| anyhow!("FRM : décalage invalide"))?;
         }
     }
     let s = pic.section("sec.format");
@@ -100,7 +100,7 @@ pub fn encode(p: &Prepared) -> Result<Vec<u8>> {
         sy[d] = shy as i16;
         let (mut pcx, mut pcy) = (shx, shy);
         for f in 0..fpd {
-            let fr = &p.frames[d * fpd + f];
+            let fr = p.frames.get(d * fpd + f).ok_or_else(|| anyhow!("FRM : nombre d'images insuffisant"))?;
             let idx = match &fr.data {
                 OutData::Indexed(v) => v,
                 _ => bail!("FRM : image non indexée"),

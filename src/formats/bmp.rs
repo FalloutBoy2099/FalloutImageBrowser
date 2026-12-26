@@ -332,7 +332,8 @@ pub fn encode(p: &Prepared) -> Result<Vec<u8>> {
         put_u32le(&mut out, 0x73524742); // "sRGB"
         out.extend_from_slice(&[0u8; 36 + 12]);
     }
-    if let (OutData::Indexed(_), Some(pal)) = (&f.data, &p.palette) {
+    if let OutData::Indexed(_) = &f.data {
+        let Some(pal) = &p.palette else { bail!("BMP : palette manquante") };
         for i in 0..256 {
             let c = if pal.used[i] { pal.colors[i] } else { [0, 0, 0, 255] };
             out.extend_from_slice(&[c[2], c[1], c[0], 0]);

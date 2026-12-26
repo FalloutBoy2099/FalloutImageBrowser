@@ -57,7 +57,7 @@ impl App {
             (PalPolicy::Custom(p, _), true) => Some(p.clone()),
             _ => None,
         };
-        let first = &dlg.files[0];
+        let Some(first) = dlg.files.first() else { return };
         let mut d = rfd::FileDialog::new().add_filter("FRM", &["frm", "FRM"]).set_title(tr("asm.save"));
         if let Some(dir) = crate::dat::real_parent(first) {
             d = d.set_directory(dir);
@@ -117,7 +117,8 @@ impl App {
             _ => None,
         };
         let n = dlg.files.len();
-        let divisible = n > 0 && n % dlg.opt.directions == 0;
+        let dirs = dlg.opt.directions.max(1);
+        let divisible = n > 0 && n % dirs == 0;
         let modal = egui::Modal::new(egui::Id::new("assemble_modal")).frame(crate::dialog::frame(ctx)).show(ctx, |ui| {
             ui.set_width(520.0);
             crate::dialog::setup(ui);
@@ -182,7 +183,7 @@ impl App {
             });
             if n > 0 {
                 if divisible {
-                    ui.label(egui::RichText::new(trf("asm.summary", &[("n", n.to_string()), ("dirs", dlg.opt.directions.to_string()), ("fpd", (n / dlg.opt.directions).to_string())])).weak());
+                    ui.label(egui::RichText::new(trf("asm.summary", &[("n", n.to_string()), ("dirs", dirs.to_string()), ("fpd", (n / dirs).to_string())])).weak());
                 } else {
                     ui.colored_label(ui.visuals().error_fg_color, trf("asm.not_divisible", &[("n", n.to_string()), ("dirs", dlg.opt.directions.to_string())]));
                 }

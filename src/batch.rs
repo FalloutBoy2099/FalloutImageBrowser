@@ -62,14 +62,18 @@ pub fn convert_loaded(loaded: &Loaded, sel: &Selection, job: &Job, out_dir: &Pat
     let fmt = job.opts.format;
     let caps = formats::caps(fmt);
     let stem = match name {
-        Some(n) if !n.trim().is_empty() => n.trim().to_string(),
+        Some(n) if !n.trim().is_empty() => {
+            let trimmed = n.trim();
+            crate::fileops::validate_name(trimmed).map_err(|e| e.to_string())?;
+            trimmed.to_string()
+        }
         _ => stem_of(&loaded.path),
     };
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let mut written = Vec::new();
     if job.seq && !caps.multi_frame && pic.frames.len() > 1 {
         for d in 0..pic.directions {
-            for f in 0..pic.frames_per_dir {
+            for f in 0..pic.dir_len(d) {
                 let one = single_frame(pic, d, f);
                 let n = if pic.directions > 1 { format!("{stem}_d{d}_{:03}", f + 1) } else { format!("{stem}_{:03}", f + 1) };
                 let out = write_one(&one, &Selection::default(), job, out_dir, &n, &loaded.path)?;

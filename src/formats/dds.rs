@@ -18,16 +18,33 @@ fn extract(v: u32, mask: u32) -> u8 {
     if bits >= 8 { (x >> (bits - 8)) as u8 } else { (x * 255 / ((1u32 << bits) - 1)) as u8 }
 }
 
-fn half_to_u8(h: u16) -> u8 {
+fn half_to_f32(h: u16) -> f32 {
     let (s, e, m) = ((h >> 15) & 1, (h >> 10) & 31, (h & 1023) as f32);
     let v = match e {
         0 => m / 1024.0 * 2f32.powi(-14),
-        31 => 1.0,
+        31 => {
+            if m == 0.0 {
+                f32::INFINITY
+            } else {
+                f32::NAN
+            }
+        }
         _ => (1.0 + m / 1024.0) * 2f32.powi(e as i32 - 15),
     };
-    let v = if s == 1 { 0.0 } else { v.clamp(0.0, 1.0) };
+    if s == 1 { -v } else { v }
+}
+
+fn half_to_u8(h: u16) -> u8 {
+    let v = half_to_f32(h);
+    let v = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
     let g = if v <= 0.003_130_8 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
     (g * 255.0 + 0.5) as u8
+}
+
+fn half_alpha_to_u8(h: u16) -> u8 {
+    let v = half_to_f32(h);
+    let v = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
+    (v * 255.0 + 0.5) as u8
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -172,7 +189,7 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
             11 => (8, |p| [p[1], p[3], p[5], p[7]]),
             10 => (8, |p| {
                 let h = |i: usize| half_to_u8(u16::from_le_bytes([p[i], p[i + 1]]));
-                [h(0), h(2), h(4), (u16::from_le_bytes([p[6], p[7]]) as f32 / 15360.0).clamp(0.0, 1.0).mul_add(255.0, 0.5) as u8]
+                [h(0), h(2), h(4), half_alpha_to_u8(u16::from_le_bytes([p[6], p[7]]))]
             }),
             f => bail!("DDS : format DXGI {f} non pris en charge"),
         };

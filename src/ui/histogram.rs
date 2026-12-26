@@ -111,13 +111,29 @@ fn draw(ui: &mut Ui, h: &Histogram, set: &HistoSettings) {
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 3.0, Color32::from_gray(38));
     let plot = rect.shrink2(vec2(1.0, 2.0));
+    let mut on_buf = [0usize; 4];
+    let mut n_on = 0usize;
+    for c in 0..4 {
+        if set.channels[c] {
+            on_buf[n_on] = c;
+            n_on += 1;
+        }
+    }
+    let on = &on_buf[..n_on];
     let total = h[3].iter().map(|&v| v as u64).sum::<u64>().max(1) as f32;
-    let on: Vec<usize> = (0..4).filter(|&i| set.channels[i]).collect();
-    // Courbe : comptes lissés ; barres : comptes bruts.
+    // Courbe : comptes lissés ; barres : comptes bruts (seuls les canaux actifs sont lissés).
     let curve = set.style == HistoStyle::Curve;
-    let hs: Vec<[f32; 256]> = (0..4).map(|c| if curve { smooth(&h[c]) } else { h[c].map(|v| v as f32) }).collect();
+    let hs: [[f32; 256]; 4] = std::array::from_fn(|c| {
+        if !set.channels[c] {
+            [0.0; 256]
+        } else if curve {
+            smooth(&h[c])
+        } else {
+            h[c].map(|v| v as f32)
+        }
+    });
     // Échelle : plus grand compte hors extrémités (0 et 255 écrasent tout : noir, blanc, fond).
-    let max = on.iter().flat_map(|&c| hs[c][1..255].iter()).copied().fold(0.0f32, f32::max).max(1.0);
+    let max = (0..4).filter(|&c| set.channels[c]).flat_map(|c| hs[c][1..255].iter()).copied().fold(0.0f32, f32::max).max(1.0);
     if set.grid {
         let grid = Stroke::new(1.0, Color32::from_white_alpha(14));
         for i in 1..8 {
@@ -138,7 +154,14 @@ fn draw(ui: &mut Ui, h: &Histogram, set: &HistoSettings) {
         scaled(v, max, set.scale) * plot.height()
     };
     let colw = plot.width() / cols as f32;
-    let rgb_on: Vec<usize> = on.iter().copied().filter(|&c| c < 3).collect();
+    let mut rgb_on = [0usize; 3];
+    let mut n_rgb = 0usize;
+    for c in 0..3 {
+        if set.channels[c] {
+            rgb_on[n_rgb] = c;
+            n_rgb += 1;
+        }
+    }
     for col in 0..cols {
         let t = col as f32 / cols as f32;
         let gray = (150.0 + 95.0 * t) as u8; // dégradé gris foncé → blanc, comme Lightroom
@@ -149,16 +172,20 @@ fn draw(ui: &mut Ui, h: &Histogram, set: &HistoSettings) {
         // Luminance : zone grise sous les canaux (seule visible quand aucun canal couleur n'est affiché).
         if set.channels[3] {
             let hh = height_at(3, col);
-            seg(0.0, hh, Color32::from_gray(if rgb_on.is_empty() { gray } else { 120 }));
+            seg(0.0, hh, Color32::from_gray(if n_rgb == 0 { gray } else { 120 }));
         }
         // Canaux : du plus bas au plus haut ; chaque tranche prend la couleur des canaux qui l'atteignent.
-        let mut levels: Vec<(f32, usize)> = rgb_on.iter().map(|&c| (height_at(c, col), c)).collect();
-        levels.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut levels = [(0.0f32, 0usize); 3];
+        for (i, &c) in rgb_on[..n_rgb].iter().enumerate() {
+            levels[i] = (height_at(c, col), c);
+        }
+        let lv = &mut levels[..n_rgb];
+        lv.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut base = 0.0;
-        for k in 0..levels.len() {
-            let top = levels[k].0;
+        for k in 0..lv.len() {
+            let top = lv[k].0;
             if top > base {
-                let mask = levels[k..].iter().fold(0u8, |m, &(_, ch)| m | 1 << ch);
+                let mask = lv[k..].iter().fold(0u8, |m, &(_, ch)| m | 1 << ch);
                 seg(base, top, mix(mask, gray));
                 base = top;
             }
@@ -175,7 +202,7 @@ fn draw(ui: &mut Ui, h: &Histogram, set: &HistoSettings) {
     if set.clip {
         for (lvl, left) in [(0usize, true), (255usize, false)] {
             let n = on.iter().map(|&c| h[c][lvl]).max().unwrap_or(0);
-            let mask = rgb_on.iter().filter(|&&c| h[c][lvl] > 0).fold(0u8, |m, &c| m | 1 << c);
+            let mask = rgb_on[..n_rgb].iter().filter(|&&c| h[c][lvl] > 0).fold(0u8, |m, &c| m | 1 << c);
             let boxr = Rect::from_min_size(if left { rect.left_top() + vec2(4.0, 4.0) } else { rect.right_top() + vec2(-20.0, 4.0) }, vec2(16.0, 16.0));
             p.rect_filled(boxr, 2.0, Color32::from_gray(26));
             p.rect_stroke(boxr, 2.0, Stroke::new(1.0, Color32::from_gray(150)), egui::StrokeKind::Inside);

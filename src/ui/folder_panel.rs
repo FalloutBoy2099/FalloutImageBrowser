@@ -33,7 +33,7 @@ impl App {
         let cur = self.tree.selected_dir.clone();
         let parent = cur.as_ref().and_then(|d| d.parent()).filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf());
         let dirs = self.tree.subdirs_of(cur.as_deref());
-        let files = cur.as_ref().map(|d| self.tree.files_of(d)).unwrap_or_default();
+        let files = &self.files;
         // Dossier affiché : le nom du dossier courant, avec son chemin en infobulle.
         if let Some(d) = &cur {
             let name = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| d.display().to_string());

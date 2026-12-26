@@ -188,9 +188,12 @@ fn decode_apng(data: &[u8]) -> Result<Picture> {
             match pfc.dispose_op {
                 pngc::DisposeOp::None => {}
                 pngc::DisposeOp::Background => {
-                    for y in pfc.y_offset as usize..((pfc.y_offset + pfc.height) as usize).min(h) {
-                        let (a, b) = ((y * w + pfc.x_offset as usize) * 4, (y * w + ((pfc.x_offset + pfc.width) as usize).min(w)) * 4);
-                        canvas[a..b].fill(0);
+                    let y0 = (pfc.y_offset as usize).min(h);
+                    let y1 = (pfc.y_offset.saturating_add(pfc.height) as usize).min(h);
+                    let x0 = (pfc.x_offset as usize).min(w);
+                    let x1 = (pfc.x_offset.saturating_add(pfc.width) as usize).min(w);
+                    for y in y0..y1 {
+                        canvas[(y * w + x0) * 4..(y * w + x1) * 4].fill(0);
                     }
                 }
                 pngc::DisposeOp::Previous => canvas = snapshot,
@@ -245,8 +248,8 @@ fn decode_apng(data: &[u8]) -> Result<Picture> {
     }
     let n = pic.frames.len();
     pic.frames_per_dir = n;
-    let total_ms: u32 = pic.frames.iter().map(|f| f.delay_ms.unwrap_or(100)).sum();
-    pic.fps = ((n as u32 * 1000) / total_ms.max(1)).max(1);
+    let total_ms: u64 = pic.frames.iter().map(|f| f.delay_ms.unwrap_or(100) as u64).sum();
+    pic.fps = ((n as u64 * 1000) / total_ms.max(1)).clamp(1, u32::MAX as u64) as u32;
     pic.bpp = 32;
     let plays = info.animation_control.as_ref().map(|a| a.num_plays).unwrap_or(0);
     let s = pic.section("sec.format");

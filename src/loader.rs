@@ -56,6 +56,7 @@ struct State {
     jobs: VecDeque<Job>,
     /// Préchargements en cours de décodage.
     prefetching: usize,
+    shutdown: bool,
 }
 
 struct Queue {
@@ -68,9 +69,16 @@ pub struct Loader {
     pub rx: Receiver<Done>,
 }
 
+impl Drop for Loader {
+    fn drop(&mut self) {
+        self.q.items.lock().unwrap_or_else(|e| e.into_inner()).shutdown = true;
+        self.q.cv.notify_all();
+    }
+}
+
 impl Loader {
     pub fn new(ctx: eframe::egui::Context) -> Loader {
-        let q = Arc::new(Queue { items: Mutex::new(State { jobs: VecDeque::new(), prefetching: 0 }), cv: Condvar::new() });
+        let q = Arc::new(Queue { items: Mutex::new(State { jobs: VecDeque::new(), prefetching: 0, shutdown: false }), cv: Condvar::new() });
         let (tx, rx) = channel::<Done>();
         let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(2, 4);
         for _ in 0..n {
@@ -80,8 +88,11 @@ impl Loader {
             std::thread::spawn(move || {
                 loop {
                     let job = {
-                        let mut g = q.items.lock().unwrap();
+                        let mut g = q.items.lock().unwrap_or_else(|e| e.into_inner());
                         loop {
+                            if g.shutdown {
+                                return;
+                            }
                             // Premier travail éligible : un préchargement n'est pris que s'il reste de la place.
                             let free = g.prefetching < MAX_PREFETCH;
                             if let Some(i) = g.jobs.iter().position(|j| !j.prefetch || free) {
@@ -91,14 +102,14 @@ impl Loader {
                                 }
                                 break j;
                             }
-                            g = q.cv.wait(g).unwrap();
+                            g = q.cv.wait(g).unwrap_or_else(|e| e.into_inner());
                         }
                     };
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load_file(&job.path, &job.policy)))
                         .unwrap_or_else(|_| Err("erreur interne lors du décodage".to_string()))
                         .map(Arc::new);
                     if job.prefetch {
-                        q.items.lock().unwrap().prefetching -= 1;
+                        q.items.lock().unwrap_or_else(|e| e.into_inner()).prefetching -= 1;
                         q.cv.notify_all();
                     }
                     if tx.send(Done { path: job.path, prefetch: job.prefetch, result }).is_err() {
@@ -113,14 +124,14 @@ impl Loader {
 
     /// Demande urgente : passe devant les préchargements.
     pub fn request(&self, path: PathBuf, policy: PalPolicy) {
-        let mut g = self.q.items.lock().unwrap();
+        let mut g = self.q.items.lock().unwrap_or_else(|e| e.into_inner());
         g.jobs.retain(|j| !j.prefetch && j.path != path);
         g.jobs.push_front(Job { path, policy, prefetch: false });
         self.q.cv.notify_one();
     }
 
     pub fn prefetch(&self, paths: Vec<PathBuf>, policy: &PalPolicy) {
-        let mut g = self.q.items.lock().unwrap();
+        let mut g = self.q.items.lock().unwrap_or_else(|e| e.into_inner());
         g.jobs.retain(|j| !j.prefetch);
         for p in paths {
             if !g.jobs.iter().any(|j| j.path == p) {
@@ -216,21 +227,23 @@ fn add_generic_sections(pic: &mut Picture, path: &Path, size: u64, sha256: &str)
     file.add("p.format", pic.format.name());
 
     let mut img = Section { title: "sec.image".into(), items: Vec::new() };
-    let f0 = &pic.frames[0];
-    img.add("p.width", f0.width);
-    img.add("p.height", f0.height);
-    let px = f0.width as u64 * f0.height as u64;
-    img.add("p.megapixels", format!("{:.3}", px as f64 / 1e6));
-    let g = gcd(f0.width, f0.height).max(1);
-    img.add("p.aspect", format!("{}:{}  ({:.4})", f0.width / g, f0.height / g, f0.width as f64 / f0.height as f64));
-    img.add("p.bpp", pic.bpp);
-    img.add(
-        "p.color_type",
-        match (&f0.pixels, pic.palette.is_some()) {
-            (Pixels::Indexed(_), _) => "p.indexed",
-            _ => "p.truecolor",
-        },
-    );
+    if let Some(f0) = pic.frames.first() {
+        img.add("p.width", f0.width);
+        img.add("p.height", f0.height);
+        let px = f0.width as u64 * f0.height as u64;
+        img.add("p.megapixels", format!("{:.3}", px as f64 / 1e6));
+        let g = gcd(f0.width, f0.height).max(1);
+        let ratio = if f0.height > 0 { f0.width as f64 / f0.height as f64 } else { 0.0 };
+        img.add("p.aspect", format!("{}:{}  ({ratio:.4})", f0.width / g, f0.height / g));
+        img.add("p.bpp", pic.bpp);
+        img.add(
+            "p.color_type",
+            match (&f0.pixels, pic.palette.is_some()) {
+                (Pixels::Indexed(_), _) => "p.indexed",
+                _ => "p.truecolor",
+            },
+        );
+    }
     img.add("p.transparency", if pic.has_transparency { "p.yes" } else { "p.no" });
     img.add("p.unique_colors", pic.unique_colors);
     if pic.frames.len() > 1 {

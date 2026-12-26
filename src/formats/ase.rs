@@ -46,7 +46,9 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     if !matches!(depth, 8 | 16 | 32) || nframes == 0 {
         bail!("Aseprite : profondeur ou nombre d'images invalide");
     }
+    check_anim_budget(nframes, w * h * 4)?;
     let mut pos = 128usize;
+    let mut cel_bytes = 0usize;
     let mut layers: Vec<LayerInfo> = Vec::new();
     let mut vis_by_level: Vec<bool> = vec![true; 64];
     let mut palette = [[0u8, 0, 0, 255]; 256];
@@ -55,6 +57,9 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     for _ in 0..nframes {
         let mut fr = Rd::at(data, pos);
         let fsize = fr.u32le()? as usize;
+        if fsize < 16 || pos.checked_add(fsize).is_none_or(|end| end > data.len()) {
+            bail!("Aseprite : taille d'image invalide");
+        }
         if fr.u16le()? != 0xF1FA {
             bail!("Aseprite : en-tête d'image invalide");
         }
@@ -66,6 +71,7 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
         durations.push(if dur == 0 { speed } else { dur });
         let mut cels: Vec<Cel> = Vec::new();
         let mut cp = pos + 16;
+        let frame_end = pos + fsize;
         for _ in 0..nchunks {
             let mut c = Rd::at(data, cp);
             let csize = c.u32le()? as usize;
@@ -73,7 +79,8 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
             if csize < 6 {
                 bail!("Aseprite : fragment invalide");
             }
-            let body = data.get(cp + 6..cp + csize).ok_or_else(|| anyhow!("Aseprite : fichier tronqué"))?;
+            let cend = cp.checked_add(csize).filter(|&e| e <= frame_end).ok_or_else(|| anyhow!("Aseprite : fichier tronqué"))?;
+            let body = &data[cp + 6..cend];
             let mut b = Rd::new(body);
             match ctype {
                 0x2004 => {
@@ -102,19 +109,35 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
                         }
                         0 | 2 => {
                             let (cw, ch) = (b.u16le()? as usize, b.u16le()? as usize);
+                            if cw > 0 && ch > 0 {
+                                check_dims(cw as u64, ch as u64)?;
+                            }
                             let bpp = depth / 8;
+                            let npix = cw.checked_mul(ch).ok_or_else(|| anyhow!("Aseprite : dimensions de cel invalides"))?;
+                            let need = npix.checked_mul(bpp).ok_or_else(|| anyhow!("Aseprite : dimensions de cel invalides"))?;
+                            let rgba_len = npix.checked_mul(4).ok_or_else(|| anyhow!("Aseprite : dimensions de cel invalides"))?;
+                            cel_bytes = cel_bytes.saturating_add(rgba_len);
+                            if cel_bytes > MAX_ANIM_BYTES {
+                                bail!("Aseprite : mémoire des cels excessive");
+                            }
                             let rest = &body[b.pos..];
                             let raw: Vec<u8> = if ctype2 == 0 {
-                                rest.to_vec()
+                                if rest.len() < need {
+                                    bail!("Aseprite : pixels de cel insuffisants");
+                                }
+                                rest[..need].to_vec()
                             } else {
-                                let mut v = Vec::with_capacity(cw * ch * bpp);
-                                flate2::read::ZlibDecoder::new(rest).read_to_end(&mut v).map_err(|e| anyhow!("Aseprite zlib : {e}"))?;
+                                let mut v = Vec::with_capacity(need.min(1 << 20));
+                                flate2::read::ZlibDecoder::new(rest).take(need as u64 + 1).read_to_end(&mut v).map_err(|e| anyhow!("Aseprite zlib : {e}"))?;
+                                if v.len() > need {
+                                    bail!("Aseprite : flux zlib trop grand");
+                                }
                                 v
                             };
-                            if raw.len() < cw * ch * bpp {
+                            if raw.len() < need {
                                 bail!("Aseprite : pixels de cel insuffisants");
                             }
-                            let mut rgba = vec![0u8; cw * ch * 4];
+                            let mut rgba = vec![0u8; rgba_len];
                             for i in 0..cw * ch {
                                 let o = i * 4;
                                 match depth {
@@ -208,8 +231,8 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     }
     let n = pic.frames.len();
     pic.frames_per_dir = n;
-    let total: u32 = durations.iter().map(|d| (*d).max(10)).sum();
-    pic.fps = ((n as u32 * 1000) / total.max(1)).max(1);
+    let total: u64 = durations.iter().map(|d| (*d).max(10) as u64).sum();
+    pic.fps = ((n as u64 * 1000) / total.max(1)).clamp(1, u32::MAX as u64) as u32;
     pic.bpp = depth as u32;
     let s = pic.section("sec.format");
     s.raw(

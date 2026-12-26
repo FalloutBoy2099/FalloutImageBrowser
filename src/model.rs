@@ -276,28 +276,35 @@ impl Picture {
     }
 
     pub fn frame_index(&self, dir: usize, f: usize) -> usize {
-        dir.min(self.directions.saturating_sub(1)) * self.frames_per_dir + f.min(self.frames_per_dir.saturating_sub(1))
+        let i = dir.min(self.directions.saturating_sub(1)).saturating_mul(self.frames_per_dir).saturating_add(f.min(self.frames_per_dir.saturating_sub(1)));
+        i.min(self.frames.len().saturating_sub(1))
+    }
+
+    pub fn frame(&self, dir: usize, f: usize) -> Option<&Frame> {
+        self.frames.get(self.frame_index(dir, f))
     }
 
     pub fn dir_frames(&self, dir: usize) -> &[Frame] {
         let d = dir.min(self.directions.saturating_sub(1));
-        let s = d * self.frames_per_dir;
-        let e = (s + self.frames_per_dir).min(self.frames.len());
+        let s = d.saturating_mul(self.frames_per_dir);
+        let e = s.saturating_add(self.frames_per_dir).min(self.frames.len());
         &self.frames[s.min(e)..e]
     }
 
     /// Rectangle englobant (min_x, min_y, max_x, max_y) de toutes les images d'une direction.
     pub fn dir_bounds(&self, dir: usize) -> (i32, i32, i32, i32) {
+        let n = self.dir_len(dir);
         let fr = self.dir_frames(dir);
-        if fr.is_empty() {
+        let slice = &fr[..n.min(fr.len())];
+        if slice.is_empty() {
             return (0, 0, 1, 1);
         }
         let mut b = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-        for f in fr {
+        for f in slice {
             b.0 = b.0.min(f.pos.0);
             b.1 = b.1.min(f.pos.1);
-            b.2 = b.2.max(f.pos.0 + f.width as i32);
-            b.3 = b.3.max(f.pos.1 + f.height as i32);
+            b.2 = b.2.max(f.pos.0.saturating_add(f.width.min(i32::MAX as u32) as i32));
+            b.3 = b.3.max(f.pos.1.saturating_add(f.height.min(i32::MAX as u32) as i32));
         }
         b
     }
@@ -383,8 +390,9 @@ pub fn fmt_bytes(n: u64) -> String {
 
 /// Compte les couleurs distinctes (RGB, alpha > 0 ignoré) d'un buffer RGBA, plafonné.
 pub fn count_unique_rgb(rgba: &[u8], seen: &mut Vec<u64>) -> usize {
-    if seen.is_empty() {
-        seen.resize((1 << 24) / 64, 0);
+    const WORDS: usize = (1 << 24) / 64;
+    if seen.len() < WORDS {
+        seen.resize(WORDS, 0);
     }
     let mut n = 0usize;
     for px in rgba.chunks_exact(4) {

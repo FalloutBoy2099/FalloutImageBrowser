@@ -105,7 +105,7 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
     let bps = if depth == 1 { 1 } else { depth / 8 };
     let row_bytes = if depth == 1 { w.div_ceil(8) } else { w * bps };
     let plane = row_bytes * h;
-    let total = plane.checked_mul(channels).filter(|t| *t < 3_000_000_000).ok_or_else(|| anyhow!("PSD trop grand"))?;
+    let total = plane.checked_mul(channels).filter(|t| *t <= MAX_ANIM_BYTES).ok_or_else(|| anyhow!("PSD trop grand"))?;
     let rest = &data[r.pos.min(data.len())..];
     let mut planar: Vec<u8>;
     match compression {

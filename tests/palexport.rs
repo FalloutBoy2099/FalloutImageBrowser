@@ -111,8 +111,7 @@ fn cli_palette_subcommand() {
     assert!(dir.join("HMJMPSAA.kpl").exists() && dir.join("HMJMPSAA.hex").exists() && dir.join("HMJMPSAA.act").exists());
     assert_eq!(cli::run(&s(&["palette", src, "-f", "nope"])), 2);
     assert!(std::fs::read(dir.join("HMJMPSAA.act")).map(|b| b.len() >= 768).unwrap());
-    // Dossier de test conservé pour inspection manuelle du .kpl.
-    println!("{}", dir.display());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn ctx_ext(ext: &str) -> DecodeCtx {

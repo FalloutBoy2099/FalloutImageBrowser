@@ -71,10 +71,11 @@ pub fn mime_xml() -> String {
 
 /// Chemin de l'exécutable prêt à être placé entre guillemets dans une ligne `Exec=`.
 fn exec_path(exe: &Path) -> String {
-    // Dans Exec, le chemin est entre guillemets ; `\`, `"`, `` ` `` et `$` y sont protégés, et `%` doublé.
+    // Dans Exec, le chemin est entre guillemets ; `\`, `"`, `` ` `` et `$` y sont protégés, `%` doublé, contrôles retirés.
     let mut path = String::new();
     for c in exe.to_string_lossy().chars() {
         match c {
+            '\n' | '\r' | '\0' => {}
             // Protégé une première fois pour Exec, puis une seconde pour la syntaxe des valeurs d'un fichier .desktop.
             '\\' => path.push_str(r"\\\\"),
             '"' | '`' | '$' => {
@@ -86,6 +87,10 @@ fn exec_path(exe: &Path) -> String {
         }
     }
     path
+}
+
+fn desktop_value(exe: &Path) -> String {
+    exe.to_string_lossy().chars().filter(|&c| !matches!(c, '\n' | '\r' | '\0')).collect()
 }
 
 /// Fichier `.desktop` de l'application, déclarant tous les types MIME ci-dessus.
@@ -100,8 +105,9 @@ pub fn desktop_entry(exe: &Path) -> String {
 /// Fichier `.thumbnailer` (Linux : Nautilus, Dolphin, Thunar...) : l'application produit elle-même la vignette PNG.
 pub fn thumbnailer_entry(exe: &Path) -> String {
     let path = exec_path(exe);
+    let try_exec = desktop_value(exe);
     let mimes: String = all().iter().map(|t| format!("{};", mime_type(t.ext))).collect();
-    format!("[Thumbnailer Entry]\nTryExec={}\nExec=\"{path}\" thumbnail %i %o --size %s\nMimeType={mimes}\n", exe.display())
+    format!("[Thumbnailer Entry]\nTryExec={try_exec}\nExec=\"{path}\" thumbnail %i %o --size %s\nMimeType={mimes}\n")
 }
 
 // ----------------------------------------------------------------------------- Windows

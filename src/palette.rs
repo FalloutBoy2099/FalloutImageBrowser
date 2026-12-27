@@ -101,11 +101,14 @@ impl Mapper {
         static CACHE: OnceLock<Mutex<Vec<(Key, Arc<Mapper>)>>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
         let key: Key = (pal.clone(), transparent, grid_aligned);
-        if let Some((_, m)) = cache.lock().unwrap().iter().find(|(k, _)| *k == key) {
+        if let Some((_, m)) = cache.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key) {
             return Ok(m.clone());
         }
         let m = Arc::new(Mapper::new(pal, transparent, grid_aligned)?);
-        let mut c = cache.lock().unwrap();
+        let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, existing)) = c.iter().find(|(k, _)| *k == key) {
+            return Ok(existing.clone());
+        }
         if c.len() >= 4 {
             c.remove(0);
         }

@@ -28,4 +28,5 @@ desktop.ini
 /.claude/settings.local.json
 /.claude/worktrees/
 
-# Extension de l'Explorateur : projet à part avec sa propre cible de compilation
+# Raccourcis Windows locaux
+*.lnk

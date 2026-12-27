@@ -35,20 +35,20 @@ undocumented, so the layers' pixel blocks are located without parsing the whole 
 in the header, the thumbnail is shown instead).
 `ASE` / `ASEPRITE` (Aseprite: animation frames recomposed from the visible layers, Normal mode),
 palette files `PAL` (Fallout, Microsoft RIFF, JASC), `ACT`, `GPL`, `KPL`, `HEX` (shown as a 16-column colour grid; the
-*Export palette…* menu converts them from one format to another), and Fallout Tactics: `ZAR` (images), `TIL` (tiles), `SPR` (sprites: every
-animation of the file, each with its own directions, selectable in the direction list). These unofficial formats were reconstructed from
+*Export palette…* menu converts them from one format to another), and Fallout Tactics: `TIL` (tiles) and `SPR` (sprites: every
+animation of the file, each with its own directions, selectable in the direction list; `ZAR` is both readable and writable). These unofficial formats were reconstructed from
 community tools and checked against 277 ZAR, 123 SPR and 132 TIL real files; multi-image TIL files are untested.
 
 Animated `WebP`, `PNG` (APNG) and `GIF` files are read with all their frames: previous / next buttons, play / pause and an "Image x / y" slider.
 
 "8-bit" = the image's own palette (kept as is when the image is already indexed, otherwise computed),
-"8-bit Fallout" = the `default.pal` palette of Fallout 2, and for every 8-bit format a custom `.PAL` palette
-can also be chosen. "16-bit" is RGB 5-5-5 (native in BMP and TGA; for TIFF the colours are reduced to 5 bits and then
+"8-bit Fallout" = the `default.pal` palette of Fallout 2, and for `FRM` a custom `.PAL` palette
+can also be chosen (existing or created). "16-bit" is RGB 5-5-5 (native in BMP and TGA; for TIFF the colours are reduced to 5 bits and then
 stored as 24-bit so that the file stays readable everywhere).
 
-## Fallout 1 and 2 .DAT archives
+## Archives (.DAT, .ZIP, .7Z)
 
-`.dat` files appear in the tree as folders (blue icon): you can browse their sub-folders, and view and convert
+`.dat` (Fallout 1/2), `.zip` and `.7z` archives appear in the tree as folders (blue icon): you can browse their sub-folders, and view and convert
 the images they contain without extracting them. Right-click an item of an archive → *Extract…* copies it (a file, a folder
 with its sub-folders, or the whole archive) to a folder you choose; files already there are kept. The command line does the same
 with `extract`.
@@ -110,8 +110,8 @@ from the specification and checked against test archives.
 ![The Convert window with the target format list](_screenshots/fib_3.jpg)
 *The Convert window: target format, colour depth, dithering, file name and output folder.*
 
-Shortcuts: Space / → / ↑ next, Backspace / ← / ↓ previous, Home / End, `+` `-` zoom, Enter 100 %,
-`F` fit, `P` play, `D` all directions, `T` folder tree, `I` properties, `F5` reload, Ctrl+O open, Ctrl+L current folder, Ctrl+C copy image, Ctrl+E convert, Ctrl+B batch convert.
+Shortcuts: Space / → / ↓ / PageDown next, Backspace / ← / ↑ / PageUp previous, Home / End, `+` `-` zoom, Enter 100 %,
+`F` fit, `P` play, `R` / `Shift+R` rotate, `H` / `V` flip, `G` pixel grid, `B` background, `O` onion skin, `D` all directions, `A` anchor, `S` slideshow, `F11` fullscreen, `T` folder tree, `I` properties, `F5` reload, `F1` about, Ctrl+O open file, Ctrl+N open folder, Ctrl+D open archive, Ctrl+L current folder, Ctrl+C copy image, Ctrl+E convert, Ctrl+P export palette, Ctrl+B batch convert, Ctrl+Enter open in default app, Ctrl+1/2/3 palette, Ctrl+Q quit.
 
 ## Command line
 
@@ -129,7 +129,7 @@ fallout_image_browser remap <input> -p pal|fallout [-o file|folder]        # new
 fallout_image_browser thumbnail <input> <out.png> [--size PX]              # PNG thumbnail (used by the Linux thumbnailer)
 ```
 
-* **File mode**: `<input>` is an image. Every readable format is accepted as input, including the read-only ones (PSD, PDN, XCF, KRA, ORA, ASE, ZAR, TIL, SPR, palette files); only the 16 writable formats (ART, BMP, DDS, FRM, GIF, JPEG, KTX2, PCX, PNG, PNM, QOI, RIX, TIFF, TGA, WEBP, ZAR) are valid for `-f`. For animations (SPR, GIF, WebP, APNG): `--frame`, `--direction`, `--sequence`.
+* **File mode**: `<input>` is an image. Every readable format is accepted as input, including the read-only ones (PSD, PDN, XCF, KRA, ORA, ASE, TIL, SPR, palette files); only the 16 writable formats (ART, BMP, DDS, FRM, GIF, JPEG, KTX2, PCX, PNG, PNM, QOI, RIX, TIFF, TGA, WEBP, ZAR) are valid for `-f`. For animations (SPR, GIF, WebP, APNG): `--frame`, `--direction`, `--sequence`.
   **Folder mode**: `<input>` is a folder (or a `.dat` archive, or a folder inside an archive); every image it contains is converted
   (`-r` for sub-folders; always the case for a whole archive, whose tree is kept under `--out`).
 * Options: `-d 8|8f|8p|16|24|32` (`8p` without `--pal` creates the .PAL file), `-p file.pal`,
@@ -177,7 +177,7 @@ cargo run --release -- [file-or-folder]
 cargo test --release
 ```
 
-`.\publish.ps1` (PowerShell 7) builds the release binaries for Windows, Linux and macOS (x64 and arm64) and writes one zip per
+`.\publish.ps1` (PowerShell 5.1 / 7) builds the release binaries for Windows, Linux and macOS (x64 and arm64) and writes one zip per
 platform into `publish\`; run `Get-Help .\publish.ps1 -Full` for the prerequisites of the cross-compiled targets.
 On Linux (Debian, Ubuntu…) and macOS, `./publish.sh` does the same; `./publish.sh --help` lists the options and the one-time setup.
 

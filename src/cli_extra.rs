@@ -253,11 +253,14 @@ pub fn run_thumbnail(args: &[String]) -> i32 {
 /// Vignette PNG (plus grand côté au plus `size`, sans agrandir) de la première image d'un fichier.
 pub fn thumbnail_png(path: &Path, size: u32) -> Result<Vec<u8>, String> {
     // Mêmes garde-fous que les miniatures de l'application : fichier trop gros ignoré, plantage d'un décodeur sans conséquence.
-    if !crate::dat::is_virtual(path) && std::fs::metadata(path).map(|m| m.len() > MAX_THUMB_FILE).unwrap_or(false) {
+    let too_big = match crate::dat::split(path) {
+        Some((arch, inner)) => crate::dat::Dat::open(&arch).ok().and_then(|d| d.find(&inner).map(|i| d.entries[i].size as u64 > MAX_THUMB_FILE)).unwrap_or(false),
+        None => std::fs::metadata(path).map(|m| m.len() > MAX_THUMB_FILE).unwrap_or(false),
+    };
+    if too_big {
         return Err("file too large for a thumbnail".into());
     }
-    let loaded = std::panic::catch_unwind(|| crate::loader::load_file(path, &PalPolicy::Auto)).map_err(|_| "internal error while reading the file".to_string())??;
-    let pic = &loaded.pic;
+    let pic = std::panic::catch_unwind(|| crate::loader::decode_picture(path, &PalPolicy::Auto)).map_err(|_| "internal error while reading the file".to_string())??;
     let f = pic.frames.first().ok_or("no image")?;
     let (w, h) = (f.width, f.height);
     let rgba = frame_to_rgba(f, pic.palette.as_ref());

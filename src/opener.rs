@@ -74,7 +74,10 @@ fn reveal_real(p: &Path) -> Result<(), String> {
     if p.is_dir() {
         return open_default(p);
     }
-    std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", p.display())).spawn().map(|_| ()).map_err(|e| e.to_string())
+    let abs = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let s = abs.to_string_lossy();
+    let clean = s.strip_prefix(r"\\?\").unwrap_or(&s).replace('/', "\\").replace('"', "");
+    std::process::Command::new("explorer").raw_arg(format!("/select,\"{clean}\"")).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -83,11 +86,11 @@ fn reveal_real(p: &Path) -> Result<(), String> {
     if !p.is_dir() {
         c.arg("-R");
     }
-    c.arg(p).spawn().map(|_| ()).map_err(|e| e.to_string())
+    c.arg("--").arg(p).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
 fn reveal_real(p: &Path) -> Result<(), String> {
     let dir = if p.is_dir() { p.to_path_buf() } else { p.parent().map(|d| d.to_path_buf()).unwrap_or_default() };
-    std::process::Command::new("xdg-open").arg(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
+    std::process::Command::new("xdg-open").arg("--").arg(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
 }

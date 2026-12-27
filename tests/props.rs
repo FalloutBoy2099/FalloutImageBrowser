@@ -55,9 +55,11 @@ fn text_lists_sections_and_rows() {
 
 #[test]
 fn a_real_picture_reaches_the_three_formats() {
-    let pic = Picture::single(Format::Bmp, 2, 1, Pixels::Rgba(vec![0, 0, 0, 255, 255, 255, 255, 255]), None);
+    let mut pic = Picture::single(Format::Bmp, 2, 1, Pixels::Rgba(vec![0, 0, 0, 255, 255, 255, 255, 255]), None);
+    pic.section("sec.format").add("p.compression", "p.none");
     let sections = fallout_image_browser::props::collect_props(&pic, 0, 0);
+    assert!(!sections.is_empty());
     serde_json::from_str::<serde_json::Value>(&props_json(&sections)).unwrap();
     roxmltree::Document::parse(&props_xml(&sections)).unwrap();
-    assert!(!props_text(&sections).is_empty() || sections.is_empty());
+    assert!(!props_text(&sections).is_empty());
 }

@@ -11,7 +11,7 @@ use super::extra_window;
 impl App {
     pub fn open_rename(&mut self, path: &std::path::Path) {
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        self.rename_dlg = Some(crate::app::RenameDlg { path: path.to_path_buf(), name, fresh: true });
+        self.rename_dlg = Some(crate::app::RenameDlg { path: path.to_path_buf(), name, fresh: true, error: None });
     }
 
     /// Fenêtre modale « Renommer » : le nom sans l'extension est sélectionné ; un nom invalide ou déjà pris est refusé.
@@ -44,6 +44,9 @@ impl App {
             } else if invalid && !dlg.name.trim().is_empty() {
                 ui.colored_label(ui.visuals().error_fg_color, tr("t.rename_invalid"));
             }
+            if let Some(e) = &dlg.error {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
             ui.separator();
             ui.horizontal(|ui| {
                 go |= crate::dialog::button_enabled(ui, can_rename, tr("c.ok")).clicked();
@@ -57,7 +60,11 @@ impl App {
                     self.wanted = Some(new);
                     self.reload_dir(ctx);
                 }
-                Err(e) => self.toast(i18n::trf("t.op_failed", &[("error", e.to_string())])),
+                Err(e) => {
+                    dlg.error = Some(e.to_string());
+                    dlg.fresh = false;
+                    self.rename_dlg = Some(dlg);
+                }
             }
         } else if !cancel && !modal.should_close() {
             dlg.fresh = false;
@@ -135,17 +142,19 @@ impl App {
     }
 
     pub fn cli_help_window(&mut self, ctx: &egui::Context) {
+        static HELP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let usage = HELP.get_or_init(crate::cli::usage);
         let mut open = self.show_cli_help;
         extra_window(ctx, self.settings.taskbar_windows, "cli_help_window", tr("m.cli_help"), [760.0, 560.0], true, false, &mut open, |ui| {
             ui.add(egui::Label::new(tr("cli.intro")).wrap());
             ui.horizontal(|ui| {
                 if ui.button(tr("c.copy")).clicked() {
-                    ctx.copy_text(crate::cli::usage());
+                    ctx.copy_text(usage.clone());
                 }
             });
             ui.separator();
             egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(crate::cli::usage()).monospace().size(12.5)).extend().selectable(true));
+                ui.add(egui::Label::new(egui::RichText::new(usage.as_str()).monospace().size(12.5)).extend().selectable(true));
             });
         });
         self.show_cli_help = open;

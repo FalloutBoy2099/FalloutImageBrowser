@@ -447,21 +447,37 @@ impl Tree {
 
 impl DirNode {
     /// Compte les sous-dossiers (récursivement, en chargeant le contenu) en s'arrêtant au-delà de `limit`.
-    fn count_dirs(&mut self, limit: usize, acc: &mut usize) {
+    fn count_dirs(&mut self, limit: usize, acc: &mut usize, visited: &mut std::collections::HashSet<PathBuf>, depth: usize) {
+        if depth >= 64 {
+            return;
+        }
+        if let Ok(canon) = self.path.canonicalize()
+            && !visited.insert(canon)
+        {
+            return;
+        }
         self.load();
         for c in &mut self.children {
             *acc += 1;
             if *acc > limit {
                 return;
             }
-            c.count_dirs(limit, acc);
+            c.count_dirs(limit, acc, visited, depth + 1);
             if *acc > limit {
                 return;
             }
         }
     }
 
-    fn expand_all(&mut self, budget: &mut usize, deadline: std::time::Instant) {
+    fn expand_all(&mut self, budget: &mut usize, deadline: std::time::Instant, visited: &mut std::collections::HashSet<PathBuf>, depth: usize) {
+        if depth >= 64 {
+            return;
+        }
+        if let Ok(canon) = self.path.canonicalize()
+            && !visited.insert(canon)
+        {
+            return;
+        }
         self.load();
         self.expanded = true;
         for c in &mut self.children {
@@ -470,7 +486,7 @@ impl DirNode {
                 return;
             }
             *budget -= 1;
-            c.expand_all(budget, deadline);
+            c.expand_all(budget, deadline, visited, depth + 1);
         }
     }
 
@@ -501,7 +517,8 @@ impl Tree {
     pub fn count_dirs(&mut self, path: &Path, limit: usize) -> usize {
         let mut n = 0;
         if let Some(node) = Self::find_mut(&mut self.roots, path) {
-            node.count_dirs(limit, &mut n);
+            let mut visited = std::collections::HashSet::new();
+            node.count_dirs(limit, &mut n, &mut visited, 0);
         }
         n
     }
@@ -510,7 +527,8 @@ impl Tree {
     pub fn expand_all(&mut self, path: &Path) {
         let mut budget = 20_000usize;
         if let Some(node) = Self::find_mut(&mut self.roots, path) {
-            node.expand_all(&mut budget, std::time::Instant::now() + std::time::Duration::from_secs(3));
+            let mut visited = std::collections::HashSet::new();
+            node.expand_all(&mut budget, std::time::Instant::now() + std::time::Duration::from_secs(3), &mut visited, 0);
         }
         self.rebuild();
     }

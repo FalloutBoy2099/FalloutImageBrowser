@@ -205,6 +205,10 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
             if let Some(src_frame) = frame_cels[f][c].link {
                 let layer = frame_cels[f][c].layer;
                 if let Some(s) = frame_cels.get(src_frame).and_then(|v| v.iter().find(|x| x.layer == layer && x.link.is_none())) {
+                    cel_bytes = cel_bytes.saturating_add(s.rgba.len());
+                    if cel_bytes > MAX_ANIM_BYTES {
+                        bail!("Aseprite : mémoire des cels excessive");
+                    }
                     let (sw, sh, srgba) = (s.w, s.h, s.rgba.clone());
                     let cel = &mut frame_cels[f][c];
                     cel.w = sw;

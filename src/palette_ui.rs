@@ -14,11 +14,21 @@ pub struct PalDlg {
     pub out_dir: String,
     /// Cache du nombre de couleurs extraites : (chemin, fallout_pal) -> nombre de couleurs opaques.
     cached_count: Option<(std::path::PathBuf, bool, usize)>,
+    /// Cache d'existence du fichier cible (évite un `stat` disque à chaque frame).
+    cached_exists: Option<(std::path::PathBuf, bool)>,
 }
 
 impl PalDlg {
     pub fn new(id: &str) -> PalDlg {
-        PalDlg { open: false, fmt: PalFormat::from_id(id).unwrap_or(PalFormat::FalloutPal), error: None, name: String::new(), out_dir: String::new(), cached_count: None }
+        PalDlg {
+            open: false,
+            fmt: PalFormat::from_id(id).unwrap_or(PalFormat::FalloutPal),
+            error: None,
+            name: String::new(),
+            out_dir: String::new(),
+            cached_count: None,
+            cached_exists: None,
+        }
     }
 }
 
@@ -28,6 +38,7 @@ impl App {
             self.pal_dlg.open = true;
             self.pal_dlg.error = None;
             self.pal_dlg.cached_count = None;
+            self.pal_dlg.cached_exists = None;
             if let Some(s) = &self.shown {
                 self.pal_dlg.name = crate::batch::stem_of(&s.loaded.path);
                 let dir = self.settings.pal_dir.clone().or_else(|| crate::dat::real_parent(&s.loaded.path));
@@ -49,7 +60,18 @@ impl App {
         let out_dir = std::path::PathBuf::from(self.pal_dlg.out_dir.trim());
         let invalid = crate::fileops::validate_name(&name).is_err();
         let target = out_dir.join(format!("{name}.{}", self.pal_dlg.fmt.ext()));
-        let exists = !invalid && target.exists();
+        let exists = if invalid {
+            false
+        } else {
+            match &self.pal_dlg.cached_exists {
+                Some((p, ex)) if *p == target => *ex,
+                _ => {
+                    let ex = target.exists();
+                    self.pal_dlg.cached_exists = Some((target.clone(), ex));
+                    ex
+                }
+            }
+        };
         let can_save = !invalid && !exists && !self.pal_dlg.out_dir.trim().is_empty();
         let fallout_pal = self.pal_dlg.fmt == PalFormat::FalloutPal;
         let ncolors = match &self.pal_dlg.cached_count {

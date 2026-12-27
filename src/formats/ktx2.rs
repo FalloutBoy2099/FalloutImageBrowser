@@ -46,7 +46,7 @@ fn format_name(vk: u32) -> String {
 }
 
 pub fn decode(data: &[u8]) -> Result<Picture> {
-    if data.len() < 80 || data[..12] != MAGIC {
+    if data.len() < 104 || data[..12] != MAGIC {
         bail!("signature KTX2 absente");
     }
     let vk = le32(data, 12);
@@ -77,12 +77,18 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
         SUPER_ZSTD => {
             let mut dec = ruzstd::decoding::StreamingDecoder::new(stored).map_err(|e| anyhow!("KTX2 : Zstandard : {e}"))?;
             let mut out = Vec::with_capacity((raw_len as usize).min(stored.len().saturating_mul(32)));
-            dec.by_ref().take(MAX_RAW).read_to_end(&mut out).map_err(|e| anyhow!("KTX2 : Zstandard : {e}"))?;
+            dec.by_ref().take(MAX_RAW + 1).read_to_end(&mut out).map_err(|e| anyhow!("KTX2 : Zstandard : {e}"))?;
+            if out.len() as u64 > MAX_RAW {
+                bail!("KTX2 : image décompressée trop grande");
+            }
             out
         }
         SUPER_ZLIB => {
             let mut out = Vec::with_capacity((raw_len as usize).min(stored.len().saturating_mul(32)));
-            flate2::read::ZlibDecoder::new(stored).take(MAX_RAW).read_to_end(&mut out).map_err(|e| anyhow!("KTX2 : zlib : {e}"))?;
+            flate2::read::ZlibDecoder::new(stored).take(MAX_RAW + 1).read_to_end(&mut out).map_err(|e| anyhow!("KTX2 : zlib : {e}"))?;
+            if out.len() as u64 > MAX_RAW {
+                bail!("KTX2 : image décompressée trop grande");
+            }
             out
         }
         s => bail!("KTX2 : supercompression {s} inconnue"),

@@ -276,11 +276,11 @@ impl App {
                     let ok = done - failed;
                     let text = trf("b.summary", &[("ok", ok.to_string()), ("failed", failed.to_string())]);
                     ui.label(if p.is_cancelled() { format!("{text}  ({})", tr("b.stopped")) } else { text });
-                    let errors = p.errors.lock().map(|e| e.clone()).unwrap_or_default();
+                    let errors = p.errors.lock().unwrap_or_else(|e| e.into_inner());
                     if !errors.is_empty() {
                         egui::CollapsingHeader::new(tr("b.errors")).default_open(true).show(ui, |ui| {
                             egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
-                                for e in &errors {
+                                for e in errors.iter() {
                                     ui.colored_label(egui::Color32::from_rgb(230, 110, 100), e);
                                 }
                             });

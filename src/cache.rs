@@ -87,3 +87,29 @@ impl Cache {
         self.bytes = 0;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy(name: &str) -> Arc<Loaded> {
+        Arc::new(Loaded { pic: Picture::single(Format::Png, 2, 2, Pixels::Rgba(vec![0u8; 16]), None), path: PathBuf::from(name), size: 16, sha256: String::new() })
+    }
+
+    #[test]
+    fn cache_evicts_least_recently_used_beyond_limit() {
+        let mut c = Cache::default();
+        for i in 0..14 {
+            c.insert(dummy(&format!("img_{i}.png")));
+        }
+        assert_eq!(c.order.len(), 12);
+        assert!(!c.contains(Path::new("img_0.png")));
+        assert!(!c.contains(Path::new("img_1.png")));
+        assert!(c.contains(Path::new("img_2.png")));
+        // Touching img_2 makes it most-recently-used so img_3 is evicted next.
+        assert!(c.get(Path::new("img_2.png")).is_some());
+        c.insert(dummy("img_14.png"));
+        assert!(c.contains(Path::new("img_2.png")));
+        assert!(!c.contains(Path::new("img_3.png")));
+    }
+}

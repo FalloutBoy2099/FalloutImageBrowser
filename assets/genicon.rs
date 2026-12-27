@@ -11,7 +11,9 @@ fn main() {
     let src = std::env::args().nth(1).unwrap_or_else(|| "assets/icon_source.webp".to_string());
     let img = image::open(&src).unwrap_or_else(|e| panic!("{src} : {e}")).to_rgba8();
     // Recadrage carré centré.
-    let side = img.width().min(img.height()) - 2 * TRIM;
+    let min_dim = img.width().min(img.height());
+    let trim = if min_dim > 2 * TRIM { TRIM } else { 0 };
+    let side = (min_dim - 2 * trim).max(1);
     let (x0, y0) = ((img.width() - side) / 2, (img.height() - side) / 2);
     let square = imageops::crop_imm(&img, x0, y0, side, side).to_image();
     let at = |s: u32| imageops::resize(&square, s, s, FilterType::Lanczos3);

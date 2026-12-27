@@ -159,13 +159,13 @@ impl App {
                 None => canvas_size(&s.loaded.pic, s.dir),
             };
             let (iw, ih) = self.transform.size(cw0 as usize, ch0 as usize);
-            let (iw, ih) = (iw as f32, ih as f32);
+            let (iw, ih) = ((iw as f32).max(1.0), (ih as f32).max(1.0));
             // Zoom « ajusté ».
             if self.fit {
                 let z = (rect.width() * ppp / iw).min(rect.height() * ppp / ih);
                 // Au démarrage et à l'ouverture, une petite image n'est pas agrandie ; la commande « Ajuster à la fenêtre » l'agrandit.
                 let z = if self.fit_up { z } else { z.min(1.0) };
-                self.zoom = z.clamp(MIN_ZOOM, MAX_ZOOM);
+                self.zoom = if z.is_finite() { z.clamp(MIN_ZOOM, MAX_ZOOM) } else { 1.0 };
                 self.pan = Vec2::ZERO;
             }
             // Interactions.
@@ -283,19 +283,19 @@ impl App {
                 min = pos2(snap(min.x), snap(min.y));
                 let img_rect = Rect::from_min_size(min, size_pts);
                 let vis = img_rect.intersect(rect);
+                // Fond en damier sur toute la zone d'affichage (un fond uni est déjà peint plus haut) ; le damier reste fixe quand on déplace l'image.
+                if self.settings.background.color(self.settings.bg_custom).is_none() || translucent {
+                    let ck = self.checker_id(&ctx);
+                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(rect.width() * ppp / 16.0, rect.height() * ppp / 16.0));
+                    painter.image(ck, rect, uv, Color32::WHITE);
+                }
+                // Fond personnalisé translucide : la couleur se superpose au damier.
+                if translucent {
+                    let [r, g, b] = self.settings.bg_custom;
+                    painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(r, g, b, self.settings.bg_alpha));
+                }
                 if vis.is_positive() {
                     let full_uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    // Fond en damier sur toute la zone d'affichage (un fond uni est déjà peint plus haut) ; le damier reste fixe quand on déplace l'image.
-                    if self.settings.background.color(self.settings.bg_custom).is_none() || translucent {
-                        let ck = self.checker_id(&ctx);
-                        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(rect.width() * ppp / 16.0, rect.height() * ppp / 16.0));
-                        painter.image(ck, rect, uv, Color32::WHITE);
-                    }
-                    // Fond personnalisé translucide : la couleur se superpose au damier.
-                    if translucent {
-                        let [r, g, b] = self.settings.bg_custom;
-                        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(r, g, b, self.settings.bg_alpha));
-                    }
                     if let Some((oid, _, _)) = onion_tex {
                         painter.image(oid, img_rect, full_uv, Color32::from_white_alpha(90));
                     }
@@ -657,15 +657,11 @@ impl App {
         });
         let changed = self.shown.as_ref().is_some_and(|s| s.dir != dir || s.frame != frame || s.playing != playing);
         if changed {
-            let fit = self.fit;
             if let Some(s) = &mut self.shown {
                 s.playing = playing;
                 s.dir = dir;
                 s.frame = frame;
                 s.clock = 0.0;
-            }
-            if !fit {
-                // conserver zoom/position
             }
             ctx.request_repaint_after(Duration::from_millis(1));
         }

@@ -2,7 +2,8 @@
 name = "fallout_image_browser"
 version = "0.1.0"
 edition = "2024"
-description = "Visionneuse / convertisseur d'images ultra rapide pour Fallout (FRM, PAL, RIX, ART, ...)"
+rust-version = "1.89"
+description = "Fast viewer and converter for Fallout images (FRM, PAL, RIX, ART, ...) and standard image formats"
 license = "MIT"
 build = "src/build.rs"
 
@@ -24,11 +25,10 @@ tiff = "0.11"
 jpeg-encoder = "0.7"
 kamadak-exif = "0.6"
 texture2ddecoder = "0.1"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 png = "0.18"
 image = { version = "0.25", default-features = false, features = ["jpeg", "webp", "png"] }
 sevenz-rust2 = { version = "0.24", default-features = false }
-zip = { version = "9.0.4", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 ruzstd = "0.9.1"
 
 [target.'cfg(windows)'.dependencies]

@@ -34,7 +34,9 @@
 # its execute permission inside the zip.
 
 set -uo pipefail
-cd "$(dirname "$(readlink -f "$0")")"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+SCRIPT_FILE="$SCRIPT_DIR/$(basename "$0")"
+cd "$SCRIPT_DIR"
 
 ALL_PLATFORMS="windows-x64,windows-arm64,linux-x64,linux-arm64,macos-x64,macos-arm64"
 PLATFORMS="$ALL_PLATFORMS"
@@ -43,7 +45,7 @@ PROFILE="release"
 CLEAN=0
 KEEP_BUILD=0
 
-usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^$/p' "$SCRIPT_FILE" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -114,6 +116,7 @@ build_platform() {
     local triple="$TRIPLE" os="$OS" exe="$EXE" bin_dir
     local native=0
     if [ "$triple" = "$HOST_TRIPLE" ] || { [ "$os" = "macos" ] && [ "$HOST_OS" = "macos" ]; }; then native=1; fi
+    if [ "$os" = "macos" ]; then export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"; fi
 
     if [ "$native" = 1 ]; then
         install_rust_target "$triple" >&2 || { echo "FAIL: rustup target add $triple" >&2; return 1; }
@@ -175,7 +178,10 @@ package() {
 have zip || { echo "zip is required (sudo apt install zip)" >&2; exit 2; }
 have rustup && have cargo || { echo "rustup/cargo not found (see the setup notes at the top of this script)" >&2; exit 2; }
 
-PUBLISH="$PWD/$OUT_DIR"
+case "$OUT_DIR" in
+    /*) PUBLISH="$OUT_DIR" ;;
+    *)  PUBLISH="$PWD/$OUT_DIR" ;;
+esac
 [ "$CLEAN" = 1 ] && rm -rf "$PUBLISH"
 mkdir -p "$PUBLISH"
 

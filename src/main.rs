@@ -34,12 +34,13 @@ fn detach_console() {
 fn detach_console() {}
 
 fn main() -> eframe::Result {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let args: Vec<String> = raw_args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     if cli::is_cli(&args) {
         std::process::exit(cli::run(&args));
     }
     detach_console();
-    let initial: Option<PathBuf> = args.first().map(PathBuf::from);
+    let initial: Option<PathBuf> = raw_args.first().map(PathBuf::from);
     let prefs = WinPrefs::load();
     let (rgba, width, height) = fallout_image_browser::icon::window_icon();
     let icon = eframe::egui::IconData { rgba, width, height };

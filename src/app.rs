@@ -18,6 +18,7 @@ pub struct RenameDlg {
     pub path: PathBuf,
     pub name: String,
     pub fresh: bool,
+    pub error: Option<String>,
 }
 
 /// Fenêtre « Créer une animation » : dossier des images, format de sortie, nom (sans extension) et dossier de sortie.
@@ -461,9 +462,12 @@ impl App {
     fn track_window(&mut self, ctx: &egui::Context) {
         let (inner, outer, max, min, full) = ctx.input(|i| {
             let v = i.viewport();
-            (v.inner_rect, v.outer_rect, v.maximized.unwrap_or(false), v.minimized.unwrap_or(false), v.fullscreen.unwrap_or(false))
+            (v.inner_rect, v.outer_rect, v.maximized.unwrap_or(false), v.minimized.unwrap_or(false), v.fullscreen)
         });
-        if max || min || full {
+        if let Some(f) = full {
+            self.fullscreen = f;
+        }
+        if max || min || full.unwrap_or(false) {
             return;
         }
         if let Some(r) = inner {

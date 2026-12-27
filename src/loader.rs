@@ -169,7 +169,7 @@ pub fn load_pal_file(path: &Path) -> Result<Palette, String> {
     palette::parse_pal(&data).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-pub fn load_file(path: &Path, policy: &PalPolicy) -> Result<Loaded, String> {
+fn decode_raw(path: &Path, policy: &PalPolicy) -> Result<(Picture, Vec<u8>), String> {
     let data = crate::dat::read_any(path).map_err(|e| e.to_string())?;
     let by_ext = Format::from_path(path);
     let sniffed = formats::sniff(&data);
@@ -188,23 +188,46 @@ pub fn load_file(path: &Path, policy: &PalPolicy) -> Result<Loaded, String> {
     };
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let ctx = DecodeCtx { palette: pal, palette_name: pal_name, ext };
-    let mut pic = match formats::decode(format, &data, &ctx) {
+    let pic = match formats::decode(format, &data, &ctx) {
         Ok(p) => p,
         Err(e) => match sniffed.filter(|s| *s != format) {
             Some(alt) => formats::decode(alt, &data, &ctx).map_err(|_| e.to_string())?,
             None => return Err(e.to_string()),
         },
     };
+    Ok((pic, data))
+}
+
+pub fn load_file(path: &Path, policy: &PalPolicy) -> Result<Loaded, String> {
+    let (mut pic, data) = decode_raw(path, policy)?;
     let size = data.len() as u64;
     let sha256 = crate::hash::sha256_hex(&data);
     add_generic_sections(&mut pic, path, size, &sha256);
     Ok(Loaded { pic, path: path.to_path_buf(), size, sha256 })
 }
 
+/// Décodage léger sans calcul SHA-256 ni métadonnées disque (utilisé pour les miniatures).
+pub fn decode_picture(path: &Path, policy: &PalPolicy) -> Result<Picture, String> {
+    decode_raw(path, policy).map(|(pic, _)| pic)
+}
+
+/// Formate un `SystemTime` en `YYYY-MM-DD HH:MM:SS UTC` (algorithme civil de Howard Hinnant, sans dépendance externe).
 fn fmt_time(t: Option<SystemTime>) -> Option<String> {
-    let t = t?;
-    let dt: chrono::DateTime<chrono::Local> = t.into();
-    Some(dt.format("%Y-%m-%d %H:%M:%S").to_string())
+    let secs = t?.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (hh, mm, ss) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    Some(format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02}:{ss:02} UTC"))
 }
 
 fn add_generic_sections(pic: &mut Picture, path: &Path, size: u64, sha256: &str) {

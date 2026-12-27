@@ -96,7 +96,7 @@ impl Lang {
     pub fn detect() -> Lang {
         let loc = sys_locale::get_locale().unwrap_or_default().to_ascii_lowercase();
         let code = loc.split(['-', '_']).next().unwrap_or("");
-        let code = if code == "nb" || code == "no" { "da" } else { code };
+        let code = if matches!(code, "nb" | "nn" | "no") { "da" } else { code };
         Lang::ALL.iter().copied().find(|l| l.code() == code).unwrap_or(Lang::En)
     }
 
@@ -122,7 +122,7 @@ fn parse(src: &'static str) -> Table {
 }
 
 fn table(l: Lang) -> &'static Table {
-    static T: [OnceLock<Table>; 16] = [const { OnceLock::new() }; 16];
+    static T: [OnceLock<Table>; Lang::ALL.len()] = [const { OnceLock::new() }; Lang::ALL.len()];
     T[l.index()].get_or_init(|| parse(l.source()))
 }
 
@@ -133,7 +133,7 @@ pub fn set_lang(l: Lang) {
 }
 
 pub fn lang() -> Lang {
-    Lang::ALL[CURRENT.load(Ordering::Relaxed) as usize % 16]
+    Lang::ALL[CURRENT.load(Ordering::Relaxed) as usize % Lang::ALL.len()]
 }
 
 /// Traduit une clé ; repli sur l'anglais puis sur la clé elle-même. Une clé commençant par '@'
@@ -151,13 +151,31 @@ pub fn tr(key: &str) -> String {
     key.to_string()
 }
 
-/// Traduction avec substitution de `{nom}`.
+/// Traduction avec substitution de `{nom}` en une seule passe (les valeurs substituées ne sont jamais ré-interprétées).
 pub fn trf(key: &str, args: &[(&str, String)]) -> String {
-    let mut s = tr(key);
-    for (k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
+    let tpl = tr(key);
+    let mut out = String::with_capacity(tpl.len());
+    let mut rest = tpl.as_str();
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        if let Some(close) = after.find('}') {
+            let name = &after[..close];
+            if let Some((_, val)) = args.iter().find(|(k, _)| *k == name) {
+                out.push_str(val);
+            } else {
+                out.push('{');
+                out.push_str(name);
+                out.push('}');
+            }
+            rest = &after[close + 1..];
+        } else {
+            out.push('{');
+            rest = after;
+        }
     }
-    s
+    out.push_str(rest);
+    out
 }
 
 /// Clés présentes dans le fichier anglais (référence pour les tests de couverture).

@@ -6,8 +6,11 @@ use fallout_image_browser::model::*;
 use fallout_image_browser::palette;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 // Allocateur qui relève la mémoire en cours et son pic, pour repérer les allocations démesurées déclenchées par un en-tête.
 struct Counting;
@@ -179,6 +182,7 @@ fn seeds() -> Vec<(Format, String, Vec<u8>)> {
 
 #[test]
 fn decoders_survive_corrupted_files() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let mut problems: Vec<String> = Vec::new();
     let mut runs = 0usize;
@@ -226,6 +230,7 @@ fn decoders_survive_corrupted_files() {
 /// Courts préfixes (0 à 64 octets) de chaque seed : les en-têtes tronqués ne doivent jamais faire paniquer.
 #[test]
 fn decoders_survive_tiny_inputs() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut problems = Vec::new();
     for (_, name, data) in seeds() {
         for n in 0..64.min(data.len()) {

@@ -67,6 +67,8 @@ pub fn decode(data: &[u8]) -> Result<Picture> {
                 },
             }
             index[hash(px)] = px;
+        } else {
+            bail!("QOI : données tronquées");
         }
         out[i * 4..i * 4 + 4].copy_from_slice(&px);
     }

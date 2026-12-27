@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -98,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           # First name / version of the [package] section of Cargo.toml.
-          value() { awk -v key="$1" '/^\[/ { p = ($0 == "[package]") } p && $1 == key && $2 == "=" { gsub(/"/, "", $3); print $3; exit }' Cargo.toml; }
+          value() { awk -v key="$1" '/^\[/ { p = ($0 ~ /^\[package\][[:space:]]*$/) } p && $1 == key && $2 == "=" { gsub(/["\r]/, "", $3); print $3; exit }' Cargo.toml; }
           name="$(value name)"
           version="$(value version)"
           root="${name}-${version}-${{ matrix.key }}"
@@ -137,7 +137,7 @@ jobs:
 
       - name: The tag must match the version in Cargo.toml
         run: |
-          version="$(awk '/^\[/ { p = ($0 == "[package]") } p && $1 == "version" && $2 == "=" { gsub(/"/, "", $3); print $3; exit }' Cargo.toml)"
+          version="$(awk '/^\[/ { p = ($0 ~ /^\[package\][[:space:]]*$/) } p && $1 == "version" && $2 == "=" { gsub(/["\r]/, "", $3); print $3; exit }' Cargo.toml)"
           if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
             echo "::error::tag ${GITHUB_REF_NAME} does not match version ${version} in Cargo.toml"
             exit 1

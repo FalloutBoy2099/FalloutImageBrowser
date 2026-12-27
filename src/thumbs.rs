@@ -1,9 +1,9 @@
 //! Miniatures du mode dossier : décodage en arrière-plan (seules les miniatures visibles sont demandées), cache de textures.
 
-use crate::loader::{PalPolicy, load_file};
+use crate::loader::{PalPolicy, decode_picture};
 use crate::model::frame_to_rgba;
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -29,7 +29,7 @@ struct Entry {
 }
 
 struct QueueState {
-    jobs: Vec<(Key, PalPolicy, u64)>,
+    jobs: VecDeque<(Key, PalPolicy, u64)>,
     shutdown: bool,
 }
 
@@ -63,11 +63,14 @@ impl Drop for Thumbs {
 /// Image réduite pour tenir dans une boîte de `px` pixels (plus grand côté) ; une image plus petite reste à sa taille.
 fn make(key: &Key, policy: &PalPolicy) -> Option<ColorImage> {
     let (path, px) = (&key.0, key.1 as usize);
-    if !crate::dat::is_virtual(path) && std::fs::metadata(path).map(|m| m.len() > MAX_FILE).unwrap_or(false) {
+    let too_big = match crate::dat::split(path) {
+        Some((arch, inner)) => crate::dat::Dat::open(&arch).ok().and_then(|d| d.find(&inner).map(|i| d.entries[i].size as u64 > MAX_FILE)).unwrap_or(false),
+        None => std::fs::metadata(path).map(|m| m.len() > MAX_FILE).unwrap_or(false),
+    };
+    if too_big {
         return None;
     }
-    let loaded = load_file(path, policy).ok()?;
-    let pic = &loaded.pic;
+    let pic = decode_picture(path, policy).ok()?;
     let f = pic.frames.first()?;
     let (w, h) = (f.width as usize, f.height as usize);
     if w == 0 || h == 0 {
@@ -86,7 +89,7 @@ fn make(key: &Key, policy: &PalPolicy) -> Option<ColorImage> {
 
 impl Thumbs {
     pub fn new(ctx: egui::Context) -> Thumbs {
-        let q = Arc::new(Queue { state: Mutex::new(QueueState { jobs: Vec::new(), shutdown: false }), cv: Condvar::new() });
+        let q = Arc::new(Queue { state: Mutex::new(QueueState { jobs: VecDeque::new(), shutdown: false }), cv: Condvar::new() });
         let (tx, rx) = channel::<Out>();
         let n = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) / 2).clamp(1, 3);
         for _ in 0..n {
@@ -99,8 +102,8 @@ impl Thumbs {
                             if g.shutdown {
                                 return;
                             }
-                            if !g.jobs.is_empty() {
-                                break g.jobs.remove(0);
+                            if let Some(job) = g.jobs.pop_front() {
+                                break job;
                             }
                             g = q.cv.wait(g).unwrap_or_else(|e| e.into_inner());
                         }
@@ -164,7 +167,7 @@ impl Thumbs {
         for k in visible {
             if !self.cache.contains_key(&k) && !self.in_flight.contains(&k) {
                 self.in_flight.insert(k.clone());
-                g.jobs.push((k, policy.clone(), self.epoch));
+                g.jobs.push_back((k, policy.clone(), self.epoch));
             }
         }
         if !g.jobs.is_empty() {

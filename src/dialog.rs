@@ -7,7 +7,6 @@ use eframe::egui::{self, Align, Layout, Response, RichText, Ui, vec2};
 /// Largeur et hauteur minimales d'un bouton d'action (OK, Annuler, Convertir…) : il n'est pas limité à la largeur de son texte.
 const BUTTON_MIN: (f32, f32) = (112.0, 30.0);
 
-/// Réglages communs à toutes les fenêtres modales, pour que champs, listes, cases et boutons aient la même hauteur et les mêmes espaces.
 /// Texture d'aperçu d'une image RVBA, réduite si un côté dépasse la taille de texture maximale du processeur graphique
 /// (sinon la création de la texture échoue). `None` si l'image est vide.
 pub fn preview_texture(ctx: &egui::Context, name: &str, w: usize, h: usize, rgba: Vec<u8>) -> Option<egui::TextureHandle> {
@@ -19,6 +18,7 @@ pub fn preview_texture(ctx: &egui::Context, name: &str, w: usize, h: usize, rgba
     Some(ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba), egui::TextureOptions::NEAREST))
 }
 
+/// Réglages communs à toutes les fenêtres modales, pour que champs, listes, cases et boutons aient la même hauteur et les mêmes espaces.
 pub fn setup(ui: &mut Ui) {
     let spacing = ui.spacing_mut();
     spacing.item_spacing = vec2(10.0, 10.0);

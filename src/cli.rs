@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = "\
 Fallout Image Browser - viewer and converter
-Read and write: ART, BMP, DDS, FRM, GIF, JPEG, PCX, PNG, PNM, QOI, RIX, TIFF, TGA, WEBP
+Read and write: ART, BMP, DDS, FRM, GIF, JPEG, KTX2, PCX, PNG, PNM, QOI, RIX, TIFF, TGA, WEBP, ZAR
 Read only (usable as INPUT, never as --format): PSD, PDN, XCF, KRA, ORA (merged image without layers), ASE (Aseprite),
-  Fallout Tactics ZAR, TIL and SPR, palette files PAL, ACT, GPL, KPL, HEX (shown as a colour grid)
+  Fallout Tactics TIL and SPR, palette files PAL, ACT, GPL, KPL, HEX (shown as a colour grid)
 Animated WebP, PNG (APNG) and GIF keep their frames (see --frame, --sequence).
 
 USAGE
@@ -53,7 +53,7 @@ USAGE
   fallout_image_browser --version
 
 OPTIONS (convert)
-  -f, --format <FMT>     art | bmp | dds | frm | gif | jpg | pcx | png | pnm | qoi | rix | tga | tif | webp    (required)
+  -f, --format <FMT>     art | bmp | dds | frm | gif | jpg | ktx2 | pcx | png | pnm | qoi | rix | tga | tif | webp | zar  (required)
   -d, --depth <D>        8   own palette (kept as is when the image is already 8-bit)
                          8f  Fallout palette (default.pal)
                          8p  (frm only) palette file: --pal if given, otherwise a palette is created from the
@@ -343,14 +343,26 @@ fn run_extract(args: &[String]) -> i32 {
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "-o" | "--out" => out = it.next().map(PathBuf::from),
+            "-o" | "--out" => match it.next() {
+                Some(v) => out = Some(PathBuf::from(v)),
+                None => {
+                    eprintln!("error: -o needs a value");
+                    return 2;
+                }
+            },
             "--overwrite" => overwrite = true,
             "-q" | "--quiet" => quiet = true,
             s if s.starts_with('-') => {
                 eprintln!("error: unknown option: {s}");
                 return 2;
             }
-            _ => input = Some(PathBuf::from(a)),
+            _ => {
+                if input.is_some() {
+                    eprintln!("error: unexpected extra argument: {a}");
+                    return 2;
+                }
+                input = Some(PathBuf::from(a));
+            }
         }
     }
     let Some(input) = input else {
@@ -387,14 +399,38 @@ fn run_palette(args: &[String]) -> i32 {
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "-f" | "--format" => fmt = it.next().cloned(),
-            "-o" | "--out" => out = it.next().cloned(),
-            "--read-pal" | "-p" | "--pal" => read_pal = it.next().cloned(),
+            "-f" | "--format" => match it.next().cloned() {
+                Some(v) => fmt = Some(v),
+                None => {
+                    eprintln!("error: -f needs a value");
+                    return 2;
+                }
+            },
+            "-o" | "--out" => match it.next().cloned() {
+                Some(v) => out = Some(v),
+                None => {
+                    eprintln!("error: -o needs a value");
+                    return 2;
+                }
+            },
+            "--read-pal" | "-p" | "--pal" => match it.next().cloned() {
+                Some(v) => read_pal = Some(v),
+                None => {
+                    eprintln!("error: {a} needs a value");
+                    return 2;
+                }
+            },
             s if s.starts_with('-') => {
                 eprintln!("error: unknown option: {s}");
                 return 2;
             }
-            _ => input = Some(PathBuf::from(a)),
+            _ => {
+                if input.is_some() {
+                    eprintln!("error: unexpected extra argument: {a}");
+                    return 2;
+                }
+                input = Some(PathBuf::from(a));
+            }
         }
     }
     let (Some(input), Some(fmt)) = (input, fmt) else {
@@ -580,8 +616,8 @@ Try: {} --help",
         };
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| batch::convert_path(path, &job, &out_dir, a.name.as_deref(), &sel)))
             .unwrap_or_else(|_| Err("internal error".into()));
-        let _g = out_lock.lock().unwrap();
-        let mut c = counters.lock().unwrap();
+        let _g = out_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = counters.lock().unwrap_or_else(|e| e.into_inner());
         match res {
             Ok(files) => {
                 c.0 += 1;
@@ -597,7 +633,7 @@ Try: {} --help",
             }
         }
     });
-    let (ok, fail) = *counters.lock().unwrap();
+    let (ok, fail) = *counters.lock().unwrap_or_else(|e| e.into_inner());
     println!("{ok} / {total} converted, {fail} failed");
     let _ = std::io::stdout().flush();
     if fail > 0 { 1 } else { 0 }

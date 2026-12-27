@@ -261,7 +261,11 @@ pub fn run_batch(items: &[BatchItem], job: &Job, out: &BatchOut, sel: &Selection
             return;
         }
         let out_dir = item_out_dir(item, out);
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| convert_path(&item.path, job, &out_dir, None, sel))).unwrap_or_else(|_| Err("internal error".into()));
+        let res = if out_dir.as_os_str().is_empty() {
+            Err("dossier de sortie introuvable".into())
+        } else {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| convert_path(&item.path, job, &out_dir, None, sel))).unwrap_or_else(|_| Err("internal error".into()))
+        };
         match res {
             Ok(files) => {
                 progress.written.fetch_add(files.len(), Ordering::Relaxed);

@@ -112,10 +112,10 @@ impl App {
         if pressed(Key::F1) {
             self.show_about = true;
         }
-        if pressed(Key::Space) || pressed(Key::ArrowRight) || pressed(Key::ArrowUp) || pressed(Key::PageDown) {
+        if pressed(Key::Space) || pressed(Key::ArrowRight) || pressed(Key::ArrowDown) || pressed(Key::PageDown) {
             self.step(ctx, 1);
         }
-        if pressed(Key::Backspace) || pressed(Key::ArrowLeft) || pressed(Key::ArrowDown) || pressed(Key::PageUp) {
+        if pressed(Key::Backspace) || pressed(Key::ArrowLeft) || pressed(Key::ArrowUp) || pressed(Key::PageUp) {
             self.step(ctx, -1);
         }
         if pressed(Key::Home) {

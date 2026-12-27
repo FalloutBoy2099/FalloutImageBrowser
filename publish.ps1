@@ -46,9 +46,10 @@ Set-Location $PSScriptRoot
 
 # ------------------------------------------------------------------ project information
 $manifest = Get-Content -Raw 'Cargo.toml'
-$name = [regex]::Match($manifest, '(?m)^name\s*=\s*"([^"]+)"').Groups[1].Value
-$version = [regex]::Match($manifest, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-if (-not $name -or -not $version) { throw 'Cannot read name/version from Cargo.toml' }
+$pkg = [regex]::Match($manifest, '(?ms)^\[package\]\r?\n(.*?)(?:^\[|\z)').Groups[1].Value
+$name = [regex]::Match($pkg, '(?m)^name\s*=\s*"([^"]+)"').Groups[1].Value
+$version = [regex]::Match($pkg, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+if (-not $name -or -not $version) { throw 'Cannot read name/version from [package] in Cargo.toml' }
 $profileDir = if ($BuildProfile -eq 'dev') { 'debug' } else { $BuildProfile }
 
 $hostTriple = [regex]::Match((& rustc -vV | Out-String), '(?m)^host:\s*(\S+)').Groups[1].Value
@@ -101,6 +102,9 @@ function Test-MsvcCross([string]$triple) {
 function Build-Platform($p) {
     $triple = $p.Triple
     $native = ($triple -eq $hostTriple) -or ($p.Os -eq $hostOs -and $p.Os -ne 'linux')
+    if ($p.Os -eq 'macos' -and -not $env:MACOSX_DEPLOYMENT_TARGET) {
+        $env:MACOSX_DEPLOYMENT_TARGET = '11.0'
+    }
     if ($native) {
         if ($p.Os -eq 'windows' -and $triple -ne $hostTriple) { Test-MsvcCross $triple }
         Install-RustTarget $triple
@@ -109,10 +113,26 @@ function Build-Platform($p) {
         Write-Host "  cargo $($cargoArgs -join ' ')"
         Invoke-Native 'cargo build' { & cargo @cargoArgs }
     }
+    elseif ($p.Os -eq 'windows') {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & cargo xwin --help *> $null
+        $ok = ($LASTEXITCODE -eq 0)
+        $ErrorActionPreference = $prevEap
+        if (-not $ok) { throw "cargo-xwin is required to cross-compile $triple (cargo install cargo-xwin)" }
+        Install-RustTarget $triple
+        $cargoArgs = @('xwin', 'build', '--profile', $BuildProfile, '--locked', '--target', $triple)
+        Write-Host "  cargo $($cargoArgs -join ' ')"
+        Invoke-Native 'cargo xwin build' { & cargo @cargoArgs }
+    }
     else {
         if (-not (Test-Command 'zig')) { throw "zig is required to cross-compile $triple (winget install zig.zig)" }
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
         & cargo zigbuild --help *> $null
-        if ($LASTEXITCODE -ne 0) { throw 'cargo-zigbuild is required (cargo install cargo-zigbuild)' }
+        $ok = ($LASTEXITCODE -eq 0)
+        $ErrorActionPreference = $prevEap
+        if (-not $ok) { throw 'cargo-zigbuild is required (cargo install cargo-zigbuild)' }
         if ($p.Os -eq 'macos' -and -not $env:SDKROOT) {
             throw "a macOS SDK is required to cross-compile $triple : set SDKROOT to an extracted MacOSX.sdk folder, or build on a Mac"
         }
@@ -150,10 +170,32 @@ function New-ZipPackage {
         }
     }
     finally { $zip.Dispose(); $fs.Dispose() }
+    # .NET on Windows writes hostOS=0 (MS-DOS) in the central directory, which makes Info-ZIP `unzip` ignore Unix mode bits.
+    # Patch version-made-by hostOS (offset +5 of each PK\x01\x02 central directory header) to 3 (Unix).
+    if ($Unix) {
+        $bytes = [System.IO.File]::ReadAllBytes($ZipPath)
+        for ($i = $bytes.Length - 22; $i -ge 0; $i--) {
+            if ($bytes[$i] -eq 0x50 -and $bytes[$i+1] -eq 0x4B -and $bytes[$i+2] -eq 0x05 -and $bytes[$i+3] -eq 0x06) {
+                $cdSize = [BitConverter]::ToUInt32($bytes, $i + 12)
+                $cdOff  = [BitConverter]::ToUInt32($bytes, $i + 16)
+                $p = [int]$cdOff
+                $end = [int]($cdOff + $cdSize)
+                while ($p + 46 -le $end -and $bytes[$p] -eq 0x50 -and $bytes[$p+1] -eq 0x4B -and $bytes[$p+2] -eq 0x01 -and $bytes[$p+3] -eq 0x02) {
+                    $bytes[$p + 5] = 3
+                    $fnLen = [BitConverter]::ToUInt16($bytes, $p + 28)
+                    $exLen = [BitConverter]::ToUInt16($bytes, $p + 30)
+                    $cmLen = [BitConverter]::ToUInt16($bytes, $p + 32)
+                    $p += 46 + $fnLen + $exLen + $cmLen
+                }
+                break
+            }
+        }
+        [System.IO.File]::WriteAllBytes($ZipPath, $bytes)
+    }
 }
 
 # ------------------------------------------------------------------ main
-$publish = Join-Path $PSScriptRoot $OutDir
+$publish = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $PSScriptRoot $OutDir }
 if ($Clean -and (Test-Path $publish)) { Remove-Item $publish -Recurse -Force }
 New-Item -ItemType Directory -Force $publish | Out-Null
 

@@ -238,7 +238,6 @@ fn tri(p: &egui::Painter, cen: Pos2, s: f32, left: bool, c: Color32) {
     let d = if left { -1.0 } else { 1.0 };
     let pts = vec![pos2(cen.x + d * s * 0.6, cen.y), pos2(cen.x - d * s * 0.5, cen.y - s), pos2(cen.x - d * s * 0.5, cen.y + s)];
     p.add(Shape::convex_polygon(pts, c, Stroke::NONE));
-    let _ = Vec2::ZERO;
 }
 
 /// Flèche de `a` vers `b` (tige et deux ailes).
